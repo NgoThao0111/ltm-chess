@@ -97,9 +97,9 @@ int user_login(int sock, char *name) {
     }
 
     if (strncmp(reply, "100", 3) == 0) {
-        int score = 0;
-        sscanf(reply, "100 OK %d", &score);
-        printf("Đăng nhập thành công! Điểm của bạn: %d\n", score);
+        int score = 0, rank = 0;
+        sscanf(reply, "100 OK %d %d", &score, &rank);
+        printf("Đăng nhập thành công! Điểm: %d, Hạng: %d\n", score, rank);
         strcpy(name, username);                 // báo cho main biết đã đăng nhập tên gì
         return 1;
     }
