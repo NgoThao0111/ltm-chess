@@ -18,6 +18,18 @@ stateDiagram-v2
     note right of INGAME: Đang chơi
 ```
 
+## Thứ tự ưu tiên kiểm tra lỗi
+
+Một yêu cầu có thể vi phạm nhiều điều kiện đồng thời. Nên thống nhất thứ tự kiểm tra để response của server có tính nhất quán.
+
+```mermaid
+flowchart TD
+    A["1. Kiểm tra lệnh có tồn tại<br/>204 UNKNOWN COMMAND"] --> B["2. Kiểm tra cú pháp và tham số<br/>203 SYNTAX ERROR"]
+    B --> C["3. Kiểm tra trạng thái client<br/>206, 209, 210, 214, 218, 219"]
+    C --> D["4. Kiểm tra điều kiện nghiệp vụ<br/>Mã lỗi riêng của từng lệnh"]
+    D --> E["5. Thực hiện và cập nhật dữ liệu<br/>100 OK hoặc 999 UNKNOWN ERROR"]
+```
+
 ## Đặc tả các lệnh và response
 
 ### A. Trạng thái CONNECTED
@@ -29,7 +41,7 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 | Trạng thái hiện tại | Response |
 |---|---|
 | AUTHENTICATED | `206 ALREADY LOGGED IN` |
-| INVITING | `214 ALREADY INVITING` |
+| INVITING | `206 ALREADY LOGGED IN` |
 | INGAME | `206 ALREADY LOGGED IN` |
 
 #### 1. REGISTER
@@ -59,7 +71,7 @@ LOGIN <username> <password>
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK <score>` | Đăng nhập thành công |
+| `100 OK <score> <rank>` | Đăng nhập thành công |
 | `205 WRONG USERNAME OR PASSWORD` | Tài khoản không tồn tại hoặc mật khẩu sai |
 | `207 ACCOUNT IN USE` | Tài khoản đã đăng nhập trên socket khác |
 
@@ -253,7 +265,7 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 |---|---|
 | CONNECTED | `209 NOT AUTHENTICATED` |
 | AUTHENTICATED | `219 NOT IN GAME` |
-| INVITING | `214 ALREADY INVITING` |
+| INVITING | `219 NOT IN GAME` |
 
 #### 9. MOVE
 
@@ -294,16 +306,3 @@ Server xử lý người xin đầu hàng thua cuộc, cập nhật điểm số
 
 Trạng thái sau khi thành công: cả hai người chơi chuyển sang `AUTHENTICATED`.
 
----
-
-## Thứ tự ưu tiên kiểm tra lỗi
-
-Một yêu cầu có thể vi phạm nhiều điều kiện đồng thời. Nên thống nhất thứ tự kiểm tra để response của server có tính nhất quán.
-
-```mermaid
-flowchart TD
-    A["1. Kiểm tra lệnh có tồn tại<br/>204 UNKNOWN COMMAND"] --> B["2. Kiểm tra cú pháp và tham số<br/>203 SYNTAX ERROR"]
-    B --> C["3. Kiểm tra trạng thái client<br/>206, 209, 210, 214, 218, 219"]
-    C --> D["4. Kiểm tra điều kiện nghiệp vụ<br/>Mã lỗi riêng của từng lệnh"]
-    D --> E["5. Thực hiện và cập nhật dữ liệu<br/>100 OK hoặc 999 UNKNOWN ERROR"]
-```

@@ -14,12 +14,17 @@
 #define USER_FILE "users.txt"   // file lưu tài khoản
 #define NAME_LEN 32             // độ dài tối đa của username/password
 
-int clients[MAX_CLIENTS];
-pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+typedef enum SesssionState {
+    CONNECTED,
+    AUTHENTICATED,
+    INVITING,
+    INGAME
+} SesssionState;
 
 typedef struct {
     int client_socket;
     int array_index;
+    SesssionState state;
 } ClientSession;
 
 typedef struct {
@@ -28,7 +33,26 @@ typedef struct {
     int score;
 } Account;
 
-char usernames[MAX_CLIENTS][NAME_LEN];
+int clients[MAX_CLIENTS];
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+char usernames[MAX_CLIENTS][NAME_LEN]; // lấy username của client dựa theo array_index
+
+void *handle_client(void *arg);
+void handle_command(ClientSession *session, const char *command);
+int check_state(ClientSession *session, SesssionState state);
+
+void handle_register(ClientSession *session, const char *command); //
+int valid_username(const char *name); // kiểm tra username có hợp lệ không
+int valid_password(const char *password); // kiểm tra password có hợp lệ không
+int find_account(const char *username, Account *result); // tìm account bằng username, gán account tìm được vào địa chỉ được truyền vào
+int add_account(const Account *acc); // thêm account vào file users.txt
+
+void handle_login(ClientSession *session, const char *command);
+int get_rank(int score);
+int is_online(const char *username);
+
+void handle_logout(ClientSession *session);
+
 
 #define SEND_OK 0
 #define SEND_ERROR -1
@@ -59,9 +83,9 @@ int send_message(int client_socket, const char *message) {
 #define READ_DISCONNECTED 0
 #define READ_ERROR -1
 #define READ_TOO_LONG -2
-#define READ_INVALID_COMMAND -3
-int read_command(int client_socket, char *command, int size) {
-    if (command == NULL || size < 1) return READ_ERROR;
+#define READ_INVALID_MESSAGE -3
+int read_message(int client_socket, char *message, int size) {
+    if (message == NULL || size < 1) return READ_ERROR;
     int i = 0;
     int too_long = 0;
     int invalid = 0;
@@ -74,9 +98,9 @@ int read_command(int client_socket, char *command, int size) {
             return READ_ERROR;
         }
         if (c == '\n') {
-            if(invalid) return READ_INVALID_COMMAND;
+            if(invalid) return READ_INVALID_MESSAGE;
             if(too_long) return READ_TOO_LONG;
-            command[i] = '\0';
+            message[i] = '\0';
             return READ_OK;
         }
 
@@ -87,177 +111,10 @@ int read_command(int client_socket, char *command, int size) {
             continue;
         }
 
-        if (i < size - 1) command[i++] = c;
+        if (i < size - 1) message[i++] = c;
         else too_long = 1;
     }
 }
-
-int valid_username(const char *name){
-    int len = strlen(name);
-    if(len ==0 || len>30) {
-        return 0;
-    }
-    for(int i = 0; i< len; i++) {
-        if(!isalnum(name[i])) {  //chữ cái hoặc chữ số
-            return 0;
-        }
-    }
-    return 1;
-}
-
-int valid_password(const char *password) {
-    int len = strlen(password);
-    return len >=1 && len <=30;
-}
-
-int find_account(const char *username, Account *result) {
-    FILE *f = fopen(USER_FILE, "r");
-    if(f == NULL) {
-        return 0;   // chưa có file
-    }
-    Account acc;
-    while (fscanf(f, "%31s %31s %d", acc.username, acc.password, &acc.score) == 3) {
-        if(strcmp(acc.username, username) == 0) {
-            if(result != NULL) *result = acc;
-            fclose(f);
-            return 1;
-        }
-    }
-    fclose(f);
-    return 0;
-}
-
-int add_account(const Account *acc) {
-    FILE *f = fopen(USER_FILE, "a");  // ghi vào cuối file
-    if(f == NULL) {
-        return -1;
-    }
-    fprintf(f, "%s %s %d\n", acc->username, acc->password, acc->score);
-    fclose(f);
-    return 0;
-}
-
-void handle_register(int client_socket, const char *command) {
-    Account acc;
-    if (sscanf(command, "REGISTER %31s %31s", acc.username, acc.password) != 2) {
-        send_message(client_socket, "203 SYNTAX ERROR\n");
-        return;
-    }
-    if (!valid_username(acc.username)) {
-        send_message(client_socket, "201 INVALID USERNAME\n");
-        return;
-    }
-    if (!valid_password(acc.password)) {
-        send_message(client_socket, "202 INVALID PASSWORD\n");
-        return;
-    }
-    acc.score = 0;  // mặc định 0 điểm
-
-    const char *reply;
-    pthread_mutex_lock(&lock);
-    if (find_account(acc.username, NULL)) {
-        reply = "200 USERNAME IN USE\n";
-    } else if (add_account(&acc) == -1) {
-        reply = "999 UNKNOWN ERROR\n";
-    } else {
-        reply = "100 OK\n";
-        printf("New account: %s\n", acc.username);
-        fflush(stdout);
-    }
-    pthread_mutex_unlock(&lock);
-
-    send_message(client_socket, reply);  // gửi sau khi mở khóa
-}
-
-int is_online(const char *username) {
-    for (int i = 0; i < MAX_CLIENTS; i++) {
-        if (strcmp(usernames[i], username) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-// hạng = 1 + lượng người có điểm coa hơn mình
-int get_rank(int score) {
-    FILE *f = fopen(USER_FILE, "r");
-    if (f == NULL) return 1;
-
-    Account acc;
-    int count = 0;             // đếm số người có điểm cao hơn bản thân
-    while (fscanf(f, "%31s %31s %d", acc.username, acc.password, &acc.score) == 3) {
-        if (acc.score > score) {
-            count++;
-        }
-    }
-    fclose(f);
-    return count + 1;
-}
-
-// LOGIN <username> <password>
-void handle_login(ClientSession *session, const char *command) {
-    char username[NAME_LEN], password[NAME_LEN];
-    if(sscanf(command, "LOGIN %31s %31s", username, password) != 2) {
-        send_message(session->client_socket, "203 SYNTAX ERROR\n");
-        return;
-    }
-
-    char reply[64];
-    Account acc;
-    pthread_mutex_lock(&lock);
-    if (usernames[session->array_index][0] != '\0') {
-        strcpy(reply, "206 ALREADY LOGGED IN\n");
-    } 
-    else if (!find_account(username, &acc) || strcmp(acc.password, password) != 0) {
-        strcpy(reply, "205 WRONG USERNAME OR PASSWORD\n");
-    } 
-    else if (is_online(username)) {
-        strcpy(reply, "207 ACCOUNT IN USE\n");
-    } 
-    else {
-        strcpy(usernames[session->array_index], username);   // ghi nhớ phiên
-        int rank = get_rank(acc.score);
-        snprintf(reply, sizeof(reply), "100 OK %d %d\n", acc.score, rank);
-        printf("User %s logged in\n", username);
-        fflush(stdout);
-    }
-    pthread_mutex_unlock(&lock);
-
-    send_message(session->client_socket, reply);
-}
-
-// Xử lý lệnh: LOGOUT
-void handle_logout(ClientSession *session) {
-    const char *reply;
-    pthread_mutex_lock(&lock);
-    if (usernames[session->array_index][0] == '\0') {
-        reply = "208 NOT LOGGED IN\n";
-    } else {
-        printf("User %s logged out\n", usernames[session->array_index]);
-        fflush(stdout);
-        usernames[session->array_index][0] = '\0';   // xóa phiên
-        reply = "100 OK\n";
-    }
-    pthread_mutex_unlock(&lock);
-
-    send_message(session->client_socket, reply);
-}
-
-void handle_command(ClientSession *session, const char *command) {
-    if (strncmp(command, "REGISTER ", 9) == 0) {
-        handle_register(session->client_socket, command);
-    }
-    else if(strncmp(command, "LOGIN ", 6) == 0) {
-        handle_login(session, command);
-    }
-    else if(strcmp(command, "LOGOUT") == 0) {
-        handle_logout(session);
-    }
-    else {
-        send_message(session->client_socket, "204 UNKNOWN COMMAND\n");
-    }
-}
-
-void *handle_client(void *arg);
 
 int main() {
     int server_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -293,7 +150,7 @@ int main() {
     }
 
     printf("Caro server listening on port %d.\n", PORT);
-    // fflush(stdout); // nội dung printf có thể vẫn được giữ tại stdout, dùng fflush để đẩy nội dung ra terminal
+    fflush(stdout); // nội dung printf có thể vẫn được giữ tại stdout, dùng fflush để đẩy nội dung ra terminal
 
     for(int i = 0; i < MAX_CLIENTS; i++) {
         clients[i] = -1;
@@ -347,6 +204,7 @@ int main() {
         }
         session->client_socket = client_socket;
         session->array_index = index;
+        session->state = CONNECTED;
         pthread_t thread;
         int result = pthread_create(&thread, NULL, handle_client, session);
         if (result != 0) {
@@ -360,6 +218,8 @@ int main() {
             close(client_socket);
             continue;
         }
+        printf("New client connected!\n");
+        fflush(stdout);
         pthread_mutex_unlock(&lock);
         // pthread_detach() giúp hệ thống tự động giải phóng tài nguyên của thread đó ngay khi nó kết thúc, mà không cần thread khác gọi pthread_join()
         pthread_detach(thread);
@@ -372,7 +232,7 @@ void* handle_client(void *arg) {
     ClientSession *session = (ClientSession *) arg;
     char command[BUFFER];
     while(1) {
-        int result = read_command(session->client_socket, command, sizeof(command));
+        int result = read_message(session->client_socket, command, sizeof(command));
         if(result == READ_OK) {
             printf("Client %d sent: %s\n", session->client_socket, command);
             fflush(stdout);
@@ -381,7 +241,7 @@ void* handle_client(void *arg) {
         else if(result == READ_TOO_LONG) {
             if(send_message(session->client_socket, "ERR command too long, max length 1023\n") == -1) break;
         }
-        else if(result == READ_INVALID_COMMAND) {
+        else if(result == READ_INVALID_MESSAGE) {
             if(send_message(session->client_socket, "ERR command had invalid \\0\n") == -1) break;
         }
         else break;
@@ -393,4 +253,244 @@ void* handle_client(void *arg) {
     close(session->client_socket);
     free(session);
     return NULL;
+}
+
+void handle_command(ClientSession *session, const char *command) {
+    if (strncmp(command, "REGISTER ", 9) == 0) {
+        handle_register(session, command);
+    }
+    else if(strncmp(command, "LOGIN ", 6) == 0) {
+        handle_login(session, command);
+    }
+    else if(strcmp(command, "LOGOUT") == 0) {
+        handle_logout(session);
+    }
+    else {
+        send_message(session->client_socket, "204 UNKNOWN COMMAND\n");
+    }
+}
+
+int check_state(ClientSession *session, SesssionState state) {
+    if(session->state == state) {
+        return 1;
+    }
+    if(state == CONNECTED) {
+        send_message(session->client_socket, "206 ALREADY LOGGED IN\n");
+        return 0;
+    }
+    if(state == AUTHENTICATED) {
+        if(session->state == CONNECTED) {
+            send_message(session->client_socket, "209 NOT AUTHENTICATED\n");
+            return 0;
+        }
+        if(session->state == INVITING) {
+            send_message(session->client_socket, "214 ALREADY INVITING\n");
+            return 0;
+        }
+        if(session->state == INGAME) {
+            send_message(session->client_socket, "210 ALREADY IN GAME\n");
+            return 0;
+        }
+    }
+    if(state == INVITING) {
+        if(session->state == CONNECTED) {
+            send_message(session->client_socket, "209 NOT AUTHENTICATED\n");
+            return 0;
+        }
+        if(session->state == AUTHENTICATED) {
+            send_message(session->client_socket, "218 NOT INVITING\n");
+            return 0;
+        }
+        if(session->state == INGAME) {
+            send_message(session->client_socket, "210 ALREADY IN GAME\n");
+            return 0;
+        }
+    }
+    if(state == INGAME) {
+        if(session->state == CONNECTED) {
+            send_message(session->client_socket, "209 NOT AUTHENTICATED\n");
+            return 0;
+        }
+        if(session->state == AUTHENTICATED) {
+            send_message(session->client_socket, "219 NOT IN GAME\n");
+            return 0;
+        }
+        if(session->state == INVITING) {
+            send_message(session->client_socket, "219 NOT IN GAME\n");
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// REGISTER <username> <password>
+void handle_register(ClientSession *session, const char *command) {
+    pthread_mutex_lock(&lock);
+    int valid = check_state(session, CONNECTED);
+    pthread_mutex_unlock(&lock);
+    if (!valid) {
+        return;
+    }
+    Account acc;
+    if (sscanf(command, "REGISTER %31s %31s", acc.username, acc.password) != 2) {
+        send_message(session->client_socket, "203 SYNTAX ERROR\n");
+        return;
+    }
+    if (!valid_username(acc.username)) {
+        send_message(session->client_socket, "201 INVALID USERNAME\n");
+        return;
+    }
+    if (!valid_password(acc.password)) {
+        send_message(session->client_socket, "202 INVALID PASSWORD\n");
+        return;
+    }
+    acc.score = 0;  // mặc định 0 điểm
+
+    const char *reply;
+    pthread_mutex_lock(&lock);
+    if (find_account(acc.username, NULL)) {
+        reply = "200 USERNAME IN USE\n";
+    } else if (add_account(&acc) == -1) {
+        reply = "999 UNKNOWN ERROR\n";
+    } else {
+        reply = "100 OK\n";
+        printf("New account: %s\n", acc.username);
+        fflush(stdout);
+    }
+    pthread_mutex_unlock(&lock);
+
+    send_message(session->client_socket, reply);  // gửi sau khi mở khóa
+}
+
+int valid_username(const char *name){
+    int len = strlen(name);
+    if(len == 0 || len > 30) {
+        return 0;
+    }
+    for(int i = 0; i < len; i++) {
+        if(!isalnum(name[i])) {  //chữ cái hoặc chữ số
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int valid_password(const char *password) {
+    int len = strlen(password);
+    return len >= 1 && len <= 30;
+}
+
+int find_account(const char *username, Account *result) {
+    FILE *f = fopen(USER_FILE, "r");
+    if(f == NULL) {
+        return 0;   // chưa có file
+    }
+    Account acc;
+    while (fscanf(f, "%31s %31s %d", acc.username, acc.password, &acc.score) == 3) {
+        if(strcmp(acc.username, username) == 0) {
+            if(result != NULL) *result = acc;
+            fclose(f);
+            return 1;
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+int add_account(const Account *acc) {
+    FILE *f = fopen(USER_FILE, "a");  // ghi vào cuối file
+    if(f == NULL) {
+        return -1;
+    }
+    fprintf(f, "%s %s %d\n", acc->username, acc->password, acc->score);
+    fclose(f);
+    return 0;
+}
+
+// LOGIN <username> <password>
+void handle_login(ClientSession *session, const char *command) {
+    pthread_mutex_lock(&lock);
+    int valid = check_state(session, CONNECTED);
+    pthread_mutex_unlock(&lock);
+    if (!valid) {
+        return;
+    }
+    char username[NAME_LEN], password[NAME_LEN];
+    if(sscanf(command, "LOGIN %31s %31s", username, password) != 2) {
+        send_message(session->client_socket, "203 SYNTAX ERROR\n");
+        return;
+    }
+
+    char reply[64];
+    Account acc;
+    pthread_mutex_lock(&lock);
+    if (usernames[session->array_index][0] != '\0') {
+        strcpy(reply, "206 ALREADY LOGGED IN\n");
+    } 
+    else if (!find_account(username, &acc) || strcmp(acc.password, password) != 0) {
+        strcpy(reply, "205 WRONG USERNAME OR PASSWORD\n");
+    } 
+    else if (is_online(username)) {
+        strcpy(reply, "207 ACCOUNT IN USE\n");
+    } 
+    else {
+        strcpy(usernames[session->array_index], username);   // ghi nhớ phiên
+        int rank = get_rank(acc.score);
+        snprintf(reply, sizeof(reply), "100 OK %d %d\n", acc.score, rank);
+        session->state = AUTHENTICATED;
+        printf("User %s logged in\n", username);
+        fflush(stdout);
+    }
+    pthread_mutex_unlock(&lock);
+
+    send_message(session->client_socket, reply);
+}
+
+int is_online(const char *username) {
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        if (strcmp(usernames[i], username) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// hạng = 1 + lượng người có điểm coa hơn mình
+int get_rank(int score) {
+    FILE *f = fopen(USER_FILE, "r");
+    if (f == NULL) return 1;
+
+    Account acc;
+    int count = 0;             // đếm số người có điểm cao hơn bản thân
+    while (fscanf(f, "%31s %31s %d", acc.username, acc.password, &acc.score) == 3) {
+        if (acc.score > score) {
+            count++;
+        }
+    }
+    fclose(f);
+    return count + 1;
+}
+
+// Xử lý lệnh: LOGOUT
+void handle_logout(ClientSession *session) {
+    pthread_mutex_lock(&lock);
+    int valid = check_state(session, AUTHENTICATED);
+    pthread_mutex_unlock(&lock);
+    if (!valid) {
+        return;
+    }
+    const char *reply;
+    pthread_mutex_lock(&lock);
+    if (usernames[session->array_index][0] == '\0') {
+        reply = "209 NOT AUTHENTICATED\n";
+    } else {
+        printf("User %s logged out\n", usernames[session->array_index]);
+        session->state = CONNECTED;
+        fflush(stdout);
+        usernames[session->array_index][0] = '\0';   // xóa phiên
+        reply = "100 OK\n";
+    }
+    pthread_mutex_unlock(&lock);
+
+    send_message(session->client_socket, reply);
 }
