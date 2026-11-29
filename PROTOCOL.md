@@ -4,16 +4,16 @@
 
 ```mermaid
 stateDiagram-v2
-    CONNECTED --> AUTHENTICATED: LOGIN
-    AUTHENTICATED --> CONNECTED: LOGOUT
-    AUTHENTICATED --> INVITING: CHALLENGE
-    INVITING --> AUTHENTICATED: CANCEL / Bị từ chối / Bị hủy
-    AUTHENTICATED --> INGAME: ACCEPT
+    CONNECTED --> FREE: LOGIN
+    FREE --> CONNECTED: LOGOUT
+    FREE --> INVITING: CHALLENGE
+    INVITING --> FREE: CANCEL / Bị từ chối / Bị hủy
+    FREE --> INGAME: ACCEPT
     INVITING --> INGAME: Đối phương chấp nhận
-    INGAME --> AUTHENTICATED: SURRENDER / Kết thúc trận
+    INGAME --> FREE: SURRENDER / Kết thúc trận
 
     note right of CONNECTED: Chưa đăng nhập
-    note right of AUTHENTICATED: Sẵn sàng
+    note right of FREE: Sẵn sàng
     note left of INVITING: Đang gửi lời mời
     note right of INGAME: Đang chơi
 ```
@@ -40,7 +40,7 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 
 | Trạng thái hiện tại | Response |
 |---|---|
-| AUTHENTICATED | `206 ALREADY LOGGED IN` |
+| FREE | `206 ALREADY LOGGED IN` |
 | INVITING | `206 ALREADY LOGGED IN` |
 | INGAME | `206 ALREADY LOGGED IN` |
 
@@ -75,11 +75,11 @@ LOGIN <username> <password>
 | `205 WRONG USERNAME OR PASSWORD` | Tài khoản không tồn tại hoặc mật khẩu sai |
 | `207 ACCOUNT IN USE` | Tài khoản đã đăng nhập trên socket khác |
 
-Trạng thái sau khi thành công: `AUTHENTICATED`.
+Trạng thái sau khi thành công: `FREE`.
 
 ---
 
-### B. Trạng thái AUTHENTICATED
+### B. Trạng thái FREE
 
 Đã đăng nhập, chưa gửi lời mời và chưa tham gia trận đấu.
 
@@ -119,20 +119,20 @@ Success response:
 
 ```text
 100 OK
-Available players: <number_of_players>
 <username> <rank> <score>
 <username> <rank> <score>
 ...
+Available players: <number_of_players>
 ```
 
 Ví dụ:
 
 ```text
 100 OK
-Available players: 3
 player1 3 30
 player2 5 24
 player3 7 18
+Available players: 3
 ```
 
 Nếu không có người chơi phù hợp:
@@ -144,14 +144,14 @@ Available players: 0
 
 Vì LIST liệt kê những người chơi **có thể khiêu chiến**, danh sách nên thỏa mãn các điều kiện:
 
-- Đang ở trạng thái `AUTHENTICATED`.
+- Đang ở trạng thái `FREE`.
 - Không phải chính người gửi yêu cầu.
 - Chênh lệch thứ hạng không quá 10 bậc.
 - Không có lời mời đang chờ từ người đó gửi đến mình.
 
 Server vẫn phải kiểm tra lại các điều kiện khi nhận `CHALLENGE`, vì danh sách có thể đã lỗi thời.
 
-Trạng thái sau khi thành công: `AUTHENTICATED`.
+Trạng thái sau khi thành công: `FREE`.
 
 #### 5. CHALLENGE
 
@@ -173,7 +173,7 @@ CHALLENGE <username>
 
 Trạng thái sau khi thành công: `INVITING`.
 
-Trạng thái của người nhận vẫn là `AUTHENTICATED`.
+Trạng thái của người nhận vẫn là `FREE`.
 
 Điều này cho phép người nhận tiếp tục nhận lời mời từ các client khác.
 
@@ -193,7 +193,7 @@ ACCEPT <challenge_id>
 
 Trạng thái sau khi thành công:
 
-- Người nhận: `AUTHENTICATED` → `INGAME`.
+- Người nhận: `FREE` → `INGAME`.
 - Người gửi: `INVITING` → `INGAME`.
 
 Server đồng thời hủy tất cả lời mời đang chờ khác liên quan đến hai người chơi.
@@ -216,8 +216,8 @@ DENY <challenge_id>
 
 Trạng thái sau khi thành công:
 
-- Người nhận: giữ nguyên `AUTHENTICATED`.
-- Người gửi: `INVITING` → `AUTHENTICATED`.
+- Người nhận: giữ nguyên `FREE`.
+- Người gửi: `INVITING` → `FREE`.
 
 ---
 
@@ -230,7 +230,7 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 | Trạng thái hiện tại | Response |
 |---|---|
 | CONNECTED | `209 NOT AUTHENTICATED` |
-| AUTHENTICATED | `218 NOT INVITING` |
+| FREE | `218 NOT INVITING` |
 | INGAME | `210 ALREADY IN GAME` |
 
 #### 8. CANCEL
@@ -247,7 +247,7 @@ CANCEL <challenge_id>
 | `216 UNKNOWN CHALLENGE` | Lời mời không tồn tại hoặc không còn hiệu lực |
 | `222 NOT CHALLENGE SENDER` | Client không phải người gửi lời mời |
 
-Trạng thái sau khi thành công: `AUTHENTICATED`.
+Trạng thái sau khi thành công: `FREE`.
 
 **Một điểm có thể đơn giản hóa:** Vì mỗi người chơi chỉ được gửi một lời mời tại một thời điểm, lệnh `CANCEL` thực tế không nhất thiết cần tham số `challenge_id`. Server có thể tự xác định lời mời mà client đang gửi.
 
@@ -264,7 +264,7 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 | Trạng thái hiện tại | Response |
 |---|---|
 | CONNECTED | `209 NOT AUTHENTICATED` |
-| AUTHENTICATED | `219 NOT IN GAME` |
+| FREE | `219 NOT IN GAME` |
 | INVITING | `219 NOT IN GAME` |
 
 #### 9. MOVE
@@ -288,7 +288,7 @@ Nếu tham số không phải số nguyên hoặc thiếu tham số, trả về 
 Trạng thái sau khi thành công:
 
 - `INGAME`: nếu trận đấu chưa kết thúc.
-- `AUTHENTICATED`: nếu nước đi khiến trận đấu kết thúc.
+- `FREE`: nếu nước đi khiến trận đấu kết thúc.
 
 #### 10. SURRENDER
 
@@ -304,5 +304,5 @@ SURRENDER
 
 Server xử lý người xin đầu hàng thua cuộc, cập nhật điểm số, kết quả và log trận đấu.
 
-Trạng thái sau khi thành công: cả hai người chơi chuyển sang `AUTHENTICATED`.
+Trạng thái sau khi thành công: cả hai người chơi chuyển sang `FREE`.
 
