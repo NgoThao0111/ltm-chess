@@ -11,6 +11,8 @@
 #define PORT 8080
 #define MAX_CLIENTS 100
 #define BUFFER 1024
+#define USER_FILE "users.txt"   // file lưu tài khoản
+#define NAME_LEN 32             // độ dài tối đa của username/password
 
 int clients[MAX_CLIENTS];
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -19,9 +21,6 @@ typedef struct {
     int client_socket;
     int array_index;
 } ClientSession;
-
-#define USER_FILE "users.txt"   // file lưu tài khoản
-#define NAME_LEN 32             // độ dài tối đa của username/password
 
 typedef struct {
     char username[NAME_LEN];
