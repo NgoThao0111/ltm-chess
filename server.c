@@ -178,6 +178,21 @@ int is_online(const char *username) {
     }
     return 0;
 }
+// hạng = 1 + lượng người có điểm coa hơn mình
+int get_rank(int score) {
+    FILE *f = fopen(USER_FILE, "r");
+    if (f == NULL) return 1;
+
+    Account acc;
+    int count = 0;             // đếm số người có điểm cao hơn bản thân
+    while (fscanf(f, "%31s %31s %d", acc.username, acc.password, &acc.score) == 3) {
+        if (acc.score > score) {
+            count++;
+        }
+    }
+    fclose(f);
+    return count + 1;
+}
 
 // LOGIN <username> <password>
 void handle_login(ClientSession *session, const char *command) {
@@ -201,7 +216,8 @@ void handle_login(ClientSession *session, const char *command) {
     } 
     else {
         strcpy(usernames[session->array_index], username);   // ghi nhớ phiên
-        snprintf(reply, sizeof(reply), "100 OK %d\n", acc.score);
+        int rank = get_rank(acc.score);
+        snprintf(reply, sizeof(reply), "100 OK %d %d\n", acc.score, rank);
         printf("User %s logged in\n", username);
         fflush(stdout);
     }
