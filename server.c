@@ -25,6 +25,7 @@ typedef struct {
     int client_socket;
     int array_index;
     SesssionState state;
+    char username[NAME_LEN];
 } ClientSession;
 
 typedef struct {
@@ -33,9 +34,8 @@ typedef struct {
     int score;
 } Account;
 
-int clients[MAX_CLIENTS];
+ClientSession* clients[MAX_CLIENTS];
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-char usernames[MAX_CLIENTS][NAME_LEN]; // lấy username của client dựa theo array_index
 
 void *handle_client(void *arg);
 void handle_command(ClientSession *session, const char *command);
@@ -52,7 +52,6 @@ int get_rank(int score);
 int is_online(const char *username);
 
 void handle_logout(ClientSession *session);
-
 
 #define SEND_OK 0
 #define SEND_ERROR -1
@@ -153,7 +152,7 @@ int main() {
     fflush(stdout); // nội dung printf có thể vẫn được giữ tại stdout, dùng fflush để đẩy nội dung ra terminal
 
     for(int i = 0; i < MAX_CLIENTS; i++) {
-        clients[i] = -1;
+        clients[i] = NULL;
     }
 
     while (1) {
@@ -175,8 +174,7 @@ int main() {
         // Quản lý danh sách các client kết nối tới server bằng mảng, client mới sẽ được thêm vào ô trống (-1) đầu tiên của mảng
         int index = -1;
         for (int i = 0; i < MAX_CLIENTS; i++) {
-            if (clients[i] == -1) {
-                clients[i] = client_socket;
+            if (clients[i] == NULL) {
                 index = i;
                 break;
             }
@@ -193,7 +191,6 @@ int main() {
         ClientSession *session = malloc(sizeof(ClientSession));
         if(session == NULL) {
             // malloc failed
-            clients[index] = -1;
             pthread_mutex_unlock(&lock);
             // stderr là luồng xuất lỗi, dùng để in ra các thông báo lỗi, vẫn hiển thị trên terminal nhưng có thể lưu riêng các log gồm các thông báo lỗi ra 1 file riêng
             fprintf(stderr, "malloc failed: %s\n", strerror(errno));
@@ -205,11 +202,11 @@ int main() {
         session->client_socket = client_socket;
         session->array_index = index;
         session->state = CONNECTED;
+        session->username[0] = '\0';
         pthread_t thread;
         int result = pthread_create(&thread, NULL, handle_client, session);
         if (result != 0) {
             // can't create thread
-            clients[index] = -1;
             pthread_mutex_unlock(&lock);
             free(session);
             fprintf(stderr, "pthread_create: %s\n", strerror(result));
@@ -218,6 +215,7 @@ int main() {
             close(client_socket);
             continue;
         }
+        clients[index] = session;
         printf("New client connected!\n");
         fflush(stdout);
         pthread_mutex_unlock(&lock);
@@ -247,8 +245,7 @@ void* handle_client(void *arg) {
         else break;
     }
     pthread_mutex_lock(&lock);
-    clients[session->array_index] = -1;
-    usernames[session->array_index][0] = '\0';
+    clients[session->array_index] = NULL;
     pthread_mutex_unlock(&lock);
     close(session->client_socket);
     free(session);
@@ -424,17 +421,14 @@ void handle_login(ClientSession *session, const char *command) {
     char reply[64];
     Account acc;
     pthread_mutex_lock(&lock);
-    if (usernames[session->array_index][0] != '\0') {
-        strcpy(reply, "206 ALREADY LOGGED IN\n");
-    } 
-    else if (!find_account(username, &acc) || strcmp(acc.password, password) != 0) {
+    if (!find_account(username, &acc) || strcmp(acc.password, password) != 0) {
         strcpy(reply, "205 WRONG USERNAME OR PASSWORD\n");
     } 
     else if (is_online(username)) {
         strcpy(reply, "207 ACCOUNT IN USE\n");
     } 
     else {
-        strcpy(usernames[session->array_index], username);   // ghi nhớ phiên
+        strcpy(session->username, username);
         int rank = get_rank(acc.score);
         snprintf(reply, sizeof(reply), "100 OK %d %d\n", acc.score, rank);
         session->state = AUTHENTICATED;
@@ -448,7 +442,7 @@ void handle_login(ClientSession *session, const char *command) {
 
 int is_online(const char *username) {
     for (int i = 0; i < MAX_CLIENTS; i++) {
-        if (strcmp(usernames[i], username) == 0) {
+        if (clients[i] != NULL && strcmp(clients[i]->username, username) == 0) {
             return 1;
         }
     }
@@ -481,15 +475,11 @@ void handle_logout(ClientSession *session) {
     }
     const char *reply;
     pthread_mutex_lock(&lock);
-    if (usernames[session->array_index][0] == '\0') {
-        reply = "209 NOT AUTHENTICATED\n";
-    } else {
-        printf("User %s logged out\n", usernames[session->array_index]);
-        session->state = CONNECTED;
-        fflush(stdout);
-        usernames[session->array_index][0] = '\0';   // xóa phiên
-        reply = "100 OK\n";
-    }
+    printf("User %s logged out\n", session->username);
+    session->state = CONNECTED;
+    fflush(stdout);
+    session->username[0] = '\0';   // xóa phiên
+    reply = "100 OK\n";
     pthread_mutex_unlock(&lock);
 
     send_message(session->client_socket, reply);
