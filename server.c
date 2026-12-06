@@ -300,6 +300,9 @@ void handle_command(int index, const char *command) {
     else if (strncmp(command, "CANCEL ", 7) == 0) {
         handle_cancel(index, command);
     }
+    else if (strncmp(command, "DENY ", 5) == 0) {
+        handle_deny(index, command);
+    }
     else {
         send_message(clients[index]->client_socket, "204 UNKNOWN COMMAND\n");
     }
@@ -670,6 +673,54 @@ void handle_cancel(int index, const char *command) {
     }
 }
 
+// DENY <challenge_id>
+void handle_deny(int index, const char *command) {
+    int my_socket = clients[index]->client_socket;
+    int id;
+
+    if (sscanf(command, "DENY %d", &id) != 1) {
+        send_message(my_socket, "203 SYNTAX ERROR\n");
+        return;
+    }
+
+    const char *reply;
+    int sender_socket = -1;
+
+    pthread_mutex_lock(&lock);
+
+    int state = clients[index]->state;
+    if (state != FREE) {
+        pthread_mutex_unlock(&lock);
+        handle_wrong_state(my_socket, FREE, state);
+        return;
+    }
+
+    Challenge *c = find_challenge(id);
+
+    if (c == NULL) {
+        reply = "216 UNKNOWN CHALLENGE\n";
+    } else if (c->receiver != index) {
+        reply = "223 NOT CHALLENGE RECEIVER\n";
+    } else {
+        ClientSession *sender = clients[c->sender];
+
+        if (sender != NULL) {
+            sender->state = FREE;
+            sender_socket = sender->client_socket;
+        }
+
+        c->id = 0;
+        reply = "100 OK\n";
+    }
+
+    pthread_mutex_unlock(&lock);
+
+    send_message(my_socket, reply);
+
+    if (sender_socket != -1) {
+        send_message(sender_socket, "CANCELLED\n");
+    }
+}
 
 Challenge *find_challenge(int id) {
     if (id <= 0) return NULL;  // id = 0 là ô trống, không được khớp
