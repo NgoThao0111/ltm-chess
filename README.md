@@ -13,7 +13,7 @@ gcc -Wall client.c -o client (tạm thời bỏ qua)
 ./server
 
 # Terminal 2 
-./client (tạm thời bỏ qua)
+nc -v 127.0.0.1 8080
 ```
 
 Server lắng nghe ở cổng **8080**. Client kết nối tới `127.0.0.1:8080`.
@@ -26,7 +26,7 @@ Server lắng nghe ở cổng **8080**. Client kết nối tới `127.0.0.1:8080
 | 2 | Cơ chế vào/ra socket trên server | 2 | Xong |
 | 3 | Đăng ký và quản lý tài khoản | 2 | Xong |
 | 4 | Đăng nhập và quản lý phiên | 2 | Xong |
-| 5 | Danh sách người chơi sẵn sàng | 2 | Chưa làm |
+| 5 | Danh sách người chơi sẵn sàng | 2 | Xong |
 | 6 | Thách đấu (chênh hạng ±10) | 2 | Chưa làm |
 | 7 | Nhận / từ chối thách đấu | 1 | Chưa làm |
 | 8 | Chuyển thông tin nước đi | 2 | Chưa làm |
@@ -35,7 +35,7 @@ Server lắng nghe ở cổng **8080**. Client kết nối tới `127.0.0.1:8080
 | 11 | Ghi log ván đấu | 1 | Chưa làm |
 | 12 | Gửi kết quả và log cho 2 người chơi | 2 | Chưa làm |
 | 13 | Xin ngừng ván (người xin thua) | 1 | Chưa làm |
-| | **Đã xong** | **7 / 20** | |
+| | **Đã xong** | **9 / 20** | |
 
 Tính điểm xếp hạng: thắng **+3**, hoà **0**, thua **−3**.
 

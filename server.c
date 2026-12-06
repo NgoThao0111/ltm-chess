@@ -14,19 +14,20 @@
 #define USER_FILE "users.txt"   // file lưu tài khoản
 #define NAME_LEN 32             // độ dài tối đa của username/password
 
-typedef enum SesssionState {
+typedef enum SessionState {
     CONNECTED,
     FREE,
     INVITING,
     INGAME
-} SesssionState;
+} SessionState;
 
+// tham khảo RULES.md để biết quy tắc dùng mutex đối với từng trường
 typedef struct {
-    int client_socket;
+    int client_socket; 
     int array_index;
-    SesssionState state;
-    char username[NAME_LEN];
-    int score;
+    SessionState state;
+    char username[NAME_LEN]; 
+    int score; 
 } ClientSession;
 
 typedef struct {
@@ -39,21 +40,24 @@ ClientSession* clients[MAX_CLIENTS];
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 void *handle_client(void *arg);
-void handle_command(ClientSession *session, const char *command);
-int check_state(ClientSession *session, SesssionState state);
+void handle_command(int index, const char *command);
 
-void handle_register(ClientSession *session, const char *command); //
+void handle_register(int index, const char *command);
+void handle_login(int index, const char *command);
+void handle_logout(int index);
+void handle_list(int index);
+
 int valid_username(const char *name); // kiểm tra username có hợp lệ không
 int valid_password(const char *password); // kiểm tra password có hợp lệ không
+
+// phải gọi khi mutex đang khóa
 int find_account(const char *username, Account *result); // tìm account bằng username, gán account tìm được vào địa chỉ được truyền vào
 int add_account(const Account *acc); // thêm account vào file users.txt
-
-void handle_login(ClientSession *session, const char *command);
 int get_rank(int score);
 int is_online(const char *username);
 
-void handle_logout(ClientSession *session);
-void handle_list(ClientSession *session);
+// hạn chế gọi khi mutex đang khóa 
+void handle_wrong_state(int client_socket, SessionState state, SessionState current_state);
 
 #define SEND_OK 0
 #define SEND_ERROR -1
@@ -224,6 +228,8 @@ int main() {
         // pthread_detach() giúp hệ thống tự động giải phóng tài nguyên của thread đó ngay khi nó kết thúc, mà không cần thread khác gọi pthread_join()
         pthread_detach(thread);
     }
+    // thiếu cơ chế xử lý ở các client đang kết nối khi server dừng lại do lỗi
+    // dừng do ctrl+C thì chịu :)) chắc là sẽ xử lý ở client
     close(server_socket);
     return 1;
 }
@@ -236,7 +242,7 @@ void* handle_client(void *arg) {
         if(result == READ_OK) {
             printf("Client %d sent: %s\n", session->client_socket, command);
             fflush(stdout);
-            handle_command(session, command);
+            handle_command(session->array_index, command);
         }
         else if(result == READ_TOO_LONG) {
             if(send_message(session->client_socket, "ERR command too long, max length 1023\n") == -1) break;
@@ -244,9 +250,11 @@ void* handle_client(void *arg) {
         else if(result == READ_INVALID_MESSAGE) {
             if(send_message(session->client_socket, "ERR command had invalid \\0\n") == -1) break;
         }
+        // Nghĩa là nếu result là READ_ERROR hay READ_DISCONNECTED thì sẽ dừng client luôn
         else break;
     }
     pthread_mutex_lock(&lock);
+    // thiếu logic xử lý khi client thoát
     clients[session->array_index] = NULL;
     pthread_mutex_unlock(&lock);
     close(session->client_socket);
@@ -254,96 +262,101 @@ void* handle_client(void *arg) {
     return NULL;
 }
 
-void handle_command(ClientSession *session, const char *command) {
+void handle_command(int index, const char *command) {
     if (strncmp(command, "REGISTER ", 9) == 0) {
-        handle_register(session, command);
+        handle_register(index, command);
     }
     else if(strncmp(command, "LOGIN ", 6) == 0) {
-        handle_login(session, command);
+        handle_login(index, command);
     }
     else if(strcmp(command, "LOGOUT") == 0) {
-        handle_logout(session);
+        handle_logout(index);
     }
     else if(strcmp(command, "LIST") == 0) {
-        handle_list(session);
+        handle_list(index);
     }
     else {
-        send_message(session->client_socket, "204 UNKNOWN COMMAND\n");
+        send_message(clients[index]->client_socket, "204 UNKNOWN COMMAND\n");
     }
 }
 
-int check_state(ClientSession *session, SesssionState state) {
-    if(session->state == state) {
-        return 1;
+void handle_wrong_state(int client_socket, SessionState state, SessionState current_state) {
+    // Dùng current_state thay vì lấy giá trị trực tiếp từ mảng
+    // Vì ko dùng mutex nên có thể giá trị thật của client đã bị thay đổi khi gọi hàm
+    if(current_state == state) {
+        return;
     }
     if(state == CONNECTED) {
-        send_message(session->client_socket, "206 ALREADY LOGGED IN\n");
-        return 0;
+        send_message(client_socket, "206 ALREADY LOGGED IN\n");
+        return;
     }
     if(state == FREE) {
-        if(session->state == CONNECTED) {
-            send_message(session->client_socket, "209 NOT AUTHENTICATED\n");
-            return 0;
+        if(current_state == CONNECTED) {
+            send_message(client_socket, "209 NOT AUTHENTICATED\n");
+            return;
         }
-        if(session->state == INVITING) {
-            send_message(session->client_socket, "214 ALREADY INVITING\n");
-            return 0;
+        if(current_state == INVITING) {
+            send_message(client_socket, "214 ALREADY INVITING\n");
+            return;
         }
-        if(session->state == INGAME) {
-            send_message(session->client_socket, "210 ALREADY IN GAME\n");
-            return 0;
+        if(current_state == INGAME) {
+            send_message(client_socket, "210 ALREADY IN GAME\n");
+            return;
         }
     }
     if(state == INVITING) {
-        if(session->state == CONNECTED) {
-            send_message(session->client_socket, "209 NOT AUTHENTICATED\n");
-            return 0;
+        if(current_state == CONNECTED) {
+            send_message(client_socket, "209 NOT AUTHENTICATED\n");
+            return;
         }
-        if(session->state == FREE) {
-            send_message(session->client_socket, "218 NOT INVITING\n");
-            return 0;
+        if(current_state == FREE) {
+            send_message(client_socket, "218 NOT INVITING\n");
+            return;
         }
-        if(session->state == INGAME) {
-            send_message(session->client_socket, "210 ALREADY IN GAME\n");
-            return 0;
+        if(current_state == INGAME) {
+            send_message(client_socket, "210 ALREADY IN GAME\n");
+            return;
         }
     }
     if(state == INGAME) {
-        if(session->state == CONNECTED) {
-            send_message(session->client_socket, "209 NOT AUTHENTICATED\n");
-            return 0;
+        if(current_state == CONNECTED) {
+            send_message(client_socket, "209 NOT AUTHENTICATED\n");
+            return;
         }
-        if(session->state == FREE) {
-            send_message(session->client_socket, "219 NOT IN GAME\n");
-            return 0;
+        if(current_state == FREE) {
+            send_message(client_socket, "219 NOT IN GAME\n");
+            return;
         }
-        if(session->state == INVITING) {
-            send_message(session->client_socket, "219 NOT IN GAME\n");
-            return 0;
+        if(current_state == INVITING) {
+            send_message(client_socket, "219 NOT IN GAME\n");
+            return;
         }
     }
-    return 0;
+    return;
 }
 
 // REGISTER <username> <password>
-void handle_register(ClientSession *session, const char *command) {
+void handle_register(int index, const char *command) {
+    // không cần dùng mutex cho client_socket vì chỉ thread này mới thay đổi đc client_socket
+    int client_socket = clients[index]->client_socket;
     pthread_mutex_lock(&lock);
-    int valid = check_state(session, CONNECTED);
+    int current_state = clients[index]->state;
     pthread_mutex_unlock(&lock);
-    if (!valid) {
+    if (current_state != CONNECTED) {
+        handle_wrong_state(client_socket, CONNECTED, current_state);
         return;
     }
     Account acc;
     if (sscanf(command, "REGISTER %31s %31s", acc.username, acc.password) != 2) {
-        send_message(session->client_socket, "203 SYNTAX ERROR\n");
+        send_message(client_socket, "203 SYNTAX ERROR\n");
         return;
     }
     if (!valid_username(acc.username)) {
-        send_message(session->client_socket, "201 INVALID USERNAME\n");
+        send_message(client_socket, "201 INVALID USERNAME\n");
         return;
     }
     if (!valid_password(acc.password)) {
-        send_message(session->client_socket, "202 INVALID PASSWORD\n");
+        send_message(client_socket, "202 INVALID PASSWORD\n");
         return;
     }
     acc.score = 0;  // mặc định 0 điểm
@@ -360,8 +373,7 @@ void handle_register(ClientSession *session, const char *command) {
         fflush(stdout);
     }
     pthread_mutex_unlock(&lock);
-
-    send_message(session->client_socket, reply);  // gửi sau khi mở khóa
+    send_message(client_socket, reply);  // gửi sau khi mở khóa
 }
 
 int valid_username(const char *name){
@@ -410,16 +422,17 @@ int add_account(const Account *acc) {
 }
 
 // LOGIN <username> <password>
-void handle_login(ClientSession *session, const char *command) {
+void handle_login(int index, const char *command) {
     pthread_mutex_lock(&lock);
-    int valid = check_state(session, CONNECTED);
+    int current_state = clients[index]->state;
     pthread_mutex_unlock(&lock);
-    if (!valid) {
+    if (current_state != CONNECTED) {
+        handle_wrong_state(clients[index]->client_socket, CONNECTED, current_state);
         return;
     }
     char username[NAME_LEN], password[NAME_LEN];
     if(sscanf(command, "LOGIN %31s %31s", username, password) != 2) {
-        send_message(session->client_socket, "203 SYNTAX ERROR\n");
+        send_message(clients[index]->client_socket, "203 SYNTAX ERROR\n");
         return;
     }
     char reply[64];
@@ -427,20 +440,20 @@ void handle_login(ClientSession *session, const char *command) {
     pthread_mutex_lock(&lock);
     if (!find_account(username, &acc) || strcmp(acc.password, password) != 0) {
         pthread_mutex_unlock(&lock);
-        send_message(session->client_socket, "205 WRONG USERNAME OR PASSWORD\n");
+        send_message(clients[index]->client_socket, "205 WRONG USERNAME OR PASSWORD\n");
     } 
     else if (is_online(username)) {
         pthread_mutex_unlock(&lock);
-        send_message(session->client_socket, "207 ACCOUNT IN USE\n");
+        send_message(clients[index]->client_socket, "207 ACCOUNT IN USE\n");
     } 
     else {
-        strcpy(session->username, username);
+        strcpy(clients[index]->username, username);
         int rank = get_rank(acc.score);
-        session->state = FREE;
-        session->score = acc.score;
+        clients[index]->state = FREE;
+        clients[index]->score = acc.score;
         pthread_mutex_unlock(&lock);
         snprintf(reply, sizeof(reply), "100 OK %d %d\n", acc.score, rank);
-        send_message(session->client_socket, reply);
+        send_message(clients[index]->client_socket, reply);
         printf("User %s logged in\n", username);
         fflush(stdout);
     }
@@ -472,47 +485,50 @@ int get_rank(int score) {
 }
 
 // LOGOUT
-void handle_logout(ClientSession *session) {
+void handle_logout(int index) {
     pthread_mutex_lock(&lock);
-    int valid = check_state(session, FREE);
+    int current_state = clients[index]->state;
     pthread_mutex_unlock(&lock);
-    if (!valid) {
+    if (current_state != FREE) {
+        handle_wrong_state(clients[index]->client_socket, FREE, current_state);
         return;
     }
     const char *reply;
     pthread_mutex_lock(&lock);
-    printf("User %s logged out\n", session->username);
-    session->state = CONNECTED;
+    printf("User %s logged out\n", clients[index]->username);
     fflush(stdout);
-    session->username[0] = '\0';   // xóa phiên
-    session->score = -1;
+    clients[index]->state = CONNECTED;
+    clients[index]->username[0] = '\0';   // xóa phiên
+    clients[index]->score = -1;
     reply = "100 OK\n";
     pthread_mutex_unlock(&lock);
 
-    send_message(session->client_socket, reply);
+    send_message(clients[index]->client_socket, reply);
 }
 
 // LIST
-void handle_list(ClientSession *session) {
+void handle_list(int index) {
     pthread_mutex_lock(&lock);
-    int valid = check_state(session, FREE);
+    int current_state = clients[index]->state;
     pthread_mutex_unlock(&lock);
-    if (!valid) {
+    if (current_state != FREE) {
+        handle_wrong_state(clients[index]->client_socket, FREE, current_state);
         return;
     }
-    char reply[64];
+    char reply[MAX_CLIENTS][64];
     int count = 0;
     pthread_mutex_lock(&lock);
     for(int i = 0; i < MAX_CLIENTS; i++) {
-        if(clients[i] != NULL && clients[i] != session && clients[i]->state == FREE) {
-            if(abs(get_rank(session->score) - get_rank(clients[i]->score)) <= 10) {
+        if(i != index && clients[i] != NULL && clients[i]->state == FREE) {
+            if(abs(get_rank(clients[index]->score) - get_rank(clients[i]->score)) <= 10) {
                 count++;
-                snprintf(reply, sizeof(reply), "%s %d %d\n", clients[i]->username, get_rank(clients[i]->score), clients[i]->score);
-                send_message(session->client_socket, reply);
+                snprintf(reply[count], sizeof(reply[count]), "%s %d %d\n", clients[i]->username, get_rank(clients[i]->score), clients[i]->score);
             }
         }
     }
-    snprintf(reply, sizeof(reply), "Available players: %d\n", count);
+    snprintf(reply[0], sizeof(reply[0]), "Available players: %d\n", count);
     pthread_mutex_unlock(&lock);
-    send_message(session->client_socket, reply);
+    for(int i = 0; i <= count; i++) {
+        send_message(clients[index]->client_socket, reply[i]);
+    }
 }

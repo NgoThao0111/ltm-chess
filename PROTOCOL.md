@@ -129,10 +129,10 @@ Ví dụ:
 
 ```text
 100 OK
+Available players: 3
 player1 3 30
 player2 5 24
 player3 7 18
-Available players: 3
 ```
 
 Nếu không có người chơi phù hợp:
@@ -172,8 +172,8 @@ CHALLENGE <username>
 | `217 PLAYER IN GAME` | Đối phương đang trong trận đấu |
 
 Trạng thái sau khi thành công: `INVITING`.
-
 Trạng thái của người nhận vẫn là `FREE`.
+Khi client gửi lệnh này, hủy toàn bộ lời mời có người nhận là client và thông báo lại cho người gửi của các lời mời đó
 
 Điều này cho phép người nhận tiếp tục nhận lời mời từ các client khác.
 
@@ -196,9 +196,7 @@ Trạng thái sau khi thành công:
 - Người nhận: `FREE` → `INGAME`.
 - Người gửi: `INVITING` → `INGAME`.
 
-Server đồng thời hủy tất cả lời mời đang chờ khác liên quan đến hai người chơi.
-
-Không nhất thiết phải bổ sung `PLAYER OFFLINE` hay `PLAYER IN GAME` cho lệnh này nếu server luôn tự động hủy các lời mời không còn hợp lệ khi người chơi thay đổi trạng thái hoặc ngắt kết nối.
+Server đồng thời hủy tất cả lời mời đang chờ khác liên quan đến hai người chơi và thông báo lại cho những người khác liên quan đến các lời mời đó
 
 #### 7. DENY
 
@@ -217,7 +215,7 @@ DENY <challenge_id>
 Trạng thái sau khi thành công:
 
 - Người nhận: giữ nguyên `FREE`.
-- Người gửi: `INVITING` → `FREE`.
+- Người gửi: `INVITING` → `FREE`, server phải thông báo lại cho người gửi lời mời đã bị hủy.
 
 ---
 
