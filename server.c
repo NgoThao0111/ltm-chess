@@ -30,6 +30,17 @@ typedef struct {
     int score; 
 } ClientSession;
 
+#define MAX_CHALLENGES MAX_CLIENTS  // mỗi người chỉ gửi 1 lời mời lúc một
+
+typedef struct {
+    int id;
+    int sender; //người gửi
+    int receiver;  //người nhận
+} Challenge;
+
+Challenge challenges[MAX_CHALLENGES];
+int next_challenge_id = 1;
+
 typedef struct {
     char username[NAME_LEN];
     char password[NAME_LEN];
@@ -46,6 +57,10 @@ void handle_register(int index, const char *command);
 void handle_login(int index, const char *command);
 void handle_logout(int index);
 void handle_list(int index);
+void handle_challenge(int index, const char *command);
+void handle_accept(int index, const char *command);
+void handle_deny(int index, const char *command);
+void handle_cancel(int index, const char *command);
 
 int valid_username(const char *name); // kiểm tra username có hợp lệ không
 int valid_password(const char *password); // kiểm tra password có hợp lệ không
@@ -55,6 +70,10 @@ int find_account(const char *username, Account *result); // tìm account bằng 
 int add_account(const Account *acc); // thêm account vào file users.txt
 int get_rank(int score);
 int is_online(const char *username);
+int find_client_by_username(const char *username);  // trả về index, -1 nếu không có
+Challenge *find_challenge(int id);   // NULL nếu không có
+Challenge *add_challenge(int sender, int receiver);      // NULL nếu hết chỗ
+int cancel_challenges_to(int receiver, int sockets[]); 
 
 // hạn chế gọi khi mutex đang khóa 
 void handle_wrong_state(int client_socket, SessionState state, SessionState current_state);
@@ -531,4 +550,52 @@ void handle_list(int index) {
     for(int i = 0; i <= count; i++) {
         send_message(clients[index]->client_socket, reply[i]);
     }
+}
+
+int find_client_by_username(const char *username) {
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        if (clients[i] != NULL && strcmp(clients[i]->username, username) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+Challenge *find_challenge(int id) {
+    if (id <= 0) return NULL;  // id = 0 là ô trống, không được khớp
+    for (int i = 0; i < MAX_CHALLENGES; i++) {
+        if (challenges[i].id == id) {
+            return &challenges[i];
+        }
+    }
+    return NULL;
+}
+
+Challenge *add_challenge(int sender, int receiver) {
+    for (int i = 0; i < MAX_CHALLENGES; i++) {
+        if (challenges[i].id == 0) {
+            challenges[i].id = next_challenge_id++;
+            challenges[i].sender = sender;
+            challenges[i].receiver = receiver;
+            return &challenges[i];
+        }
+    }
+    return NULL;
+}
+
+// Ghi socket của những người gửi bị hủy vào sockets[], trả về số lượng.
+// Gửi thông báo cho họ SAU KHI mở khóa.
+int cancel_challenges_to(int receiver, int sockets[]) {
+    int n = 0;
+    for (int i = 0; i < MAX_CHALLENGES; i++) {
+        if (challenges[i].id != 0 && challenges[i].receiver == receiver) {
+            ClientSession *s = clients[challenges[i].sender];
+            if (s != NULL) {
+                s->state = FREE;
+                sockets[n++] = s->client_socket;
+            }
+            challenges[i].id = 0;
+        }
+    }
+    return n;
 }
