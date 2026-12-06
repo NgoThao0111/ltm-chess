@@ -294,6 +294,12 @@ void handle_command(int index, const char *command) {
     else if(strcmp(command, "LIST") == 0) {
         handle_list(index);
     }
+    else if (strncmp(command, "CHALLENGE ", 10) == 0) {
+        handle_challenge(index, command);
+    }
+    else if (strncmp(command, "CANCEL ", 7) == 0) {
+        handle_cancel(index, command);
+    }
     else {
         send_message(clients[index]->client_socket, "204 UNKNOWN COMMAND\n");
     }
@@ -560,6 +566,110 @@ int find_client_by_username(const char *username) {
     }
     return -1;
 }
+
+// CHALLENGE <username>
+void handle_challenge(int index, const char *command) {
+    int my_socket = clients[index]->client_socket;
+    char target_name[NAME_LEN];
+    if (sscanf(command, "CHALLENGE %31s", target_name) != 1) {
+        send_message(my_socket, "203 SYNTAX ERROR\n");
+        return;
+    }
+
+    char ok[64], msg[BUFFER], my_name[NAME_LEN];
+    const char *reply;
+    int cancelled[MAX_CHALLENGES], n_cancelled = 0;
+    int target_socket = -1, challenge_id = 0;
+
+    pthread_mutex_lock(&lock);
+    int state = clients[index]->state;
+    if (state != FREE) {
+        pthread_mutex_unlock(&lock);
+        handle_wrong_state(my_socket, FREE, state);
+        return;
+    }
+    strcpy(my_name, clients[index]->username);
+    int target = find_client_by_username(target_name);
+
+    if (strcmp(target_name, my_name) == 0) {
+        reply = "208 SELF CHALLENGE\n";
+    } else if (target == -1) {
+        // không online: có tài khoản thì 211, không có thì 212
+        reply = find_account(target_name, NULL) ? "211 PLAYER OFFLINE\n" : "212 UNKNOWN USERNAME\n";
+    } else if (clients[target]->state == INVITING) {
+        reply = "215 PLAYER INVITING\n";
+    } else if (clients[target]->state == INGAME) {
+        reply = "217 PLAYER IN GAME\n";
+    } else if (abs(get_rank(clients[index]->score) - get_rank(clients[target]->score)) > 10) {
+        reply = "213 RANK INVALID\n";
+    } else {
+        Challenge *c = add_challenge(index, target);
+        if (c == NULL) {
+            reply = "999 UNKNOWN ERROR\n";
+        } else {
+            clients[index]->state = INVITING;
+            challenge_id = c->id;
+            target_socket = clients[target]->client_socket;
+            //gửi lời mời thì hủy mọi lời mời đang gửi tới mình
+            n_cancelled = cancel_challenges_to(index, cancelled);
+            snprintf(ok, sizeof(ok), "100 OK %d\n", challenge_id);
+            reply = ok;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+
+    send_message(my_socket, reply);
+    if (target_socket != -1) {
+        snprintf(msg, sizeof(msg), "INVITE %d %s\n", challenge_id, my_name);
+        send_message(target_socket, msg);
+    }
+    for (int i = 0; i < n_cancelled; i++) {
+        send_message(cancelled[i], "CANCELLED\n");
+    }
+}
+
+// CANCEL <challenge_id>
+void handle_cancel(int index, const char *command) {
+    int my_socket = clients[index]->client_socket;
+    int id;
+    if (sscanf(command, "CANCEL %d", &id) != 1) {
+        send_message(my_socket, "203 SYNTAX ERROR\n");
+        return;
+    }
+
+    const char *reply;
+    int receiver_socket = -1;
+
+    pthread_mutex_lock(&lock);
+    int state = clients[index]->state;
+    if (state != INVITING) {
+        pthread_mutex_unlock(&lock);
+        handle_wrong_state(my_socket, INVITING, state);
+        return;
+    }
+    Challenge *c = find_challenge(id);
+    if (c == NULL) {
+        reply = "216 UNKNOWN CHALLENGE\n";
+    } else if (c->sender != index) {
+        reply = "222 NOT CHALLENGE SENDER\n";
+    } else {
+        ClientSession *receiver = clients[c->receiver];
+        if (receiver != NULL) {
+            receiver_socket = receiver->client_socket;
+        }
+
+        c->id = 0;
+        clients[index]->state = FREE;
+        reply = "100 OK\n";
+    }
+    pthread_mutex_unlock(&lock);
+
+    send_message(my_socket, reply);
+    if (receiver_socket != -1) {
+        send_message(receiver_socket, "CANCELLED\n");
+    }
+}
+
 
 Challenge *find_challenge(int id) {
     if (id <= 0) return NULL;  // id = 0 là ô trống, không được khớp
