@@ -272,10 +272,31 @@ void* handle_client(void *arg) {
         // Nghĩa là nếu result là READ_ERROR hay READ_DISCONNECTED thì sẽ dừng client luôn
         else break;
     }
+    int cancelled[MAX_CHALLENGES];
+
     pthread_mutex_lock(&lock);
-    // thiếu logic xử lý khi client thoát
+
+    // Hủy các lời mời gửi đến người vừa thoát.
+    int n_cancelled = cancel_challenges_to(
+        session->array_index,
+        cancelled
+    );
+
+    // Xóa lời mời do người vừa thoát gửi đi.
+    for (int i = 0; i < MAX_CHALLENGES; i++) {
+        if (challenges[i].id != 0 &&
+            challenges[i].sender == session->array_index) {
+            challenges[i].id = 0;
+        }
+    }
+
     clients[session->array_index] = NULL;
+
     pthread_mutex_unlock(&lock);
+
+    for (int i = 0; i < n_cancelled; i++) {
+        send_message(cancelled[i], "CANCELLED\n");
+    }
     close(session->client_socket);
     free(session);
     return NULL;
@@ -517,24 +538,32 @@ int get_rank(int score) {
 
 // LOGOUT
 void handle_logout(int index) {
+    int my_socket = clients[index]->client_socket;
+    int cancelled[MAX_CHALLENGES];
+
     pthread_mutex_lock(&lock);
-    int current_state = clients[index]->state;
-    pthread_mutex_unlock(&lock);
-    if (current_state != FREE) {
-        handle_wrong_state(clients[index]->client_socket, FREE, current_state);
+
+    int state = clients[index]->state;
+    if (state != FREE) {
+        pthread_mutex_unlock(&lock);
+        handle_wrong_state(my_socket, FREE, state);
         return;
     }
-    const char *reply;
-    pthread_mutex_lock(&lock);
-    printf("User %s logged out\n", clients[index]->username);
-    fflush(stdout);
+
+    // Hủy lời mời gửi, đưa người gửi về FREE.
+    int n_cancelled = cancel_challenges_to(index, cancelled);
+
     clients[index]->state = CONNECTED;
-    clients[index]->username[0] = '\0';   // xóa phiên
+    clients[index]->username[0] = '\0';
     clients[index]->score = -1;
-    reply = "100 OK\n";
+
     pthread_mutex_unlock(&lock);
 
-    send_message(clients[index]->client_socket, reply);
+    send_message(my_socket, "100 OK\n");
+
+    for (int i = 0; i < n_cancelled; i++) {
+        send_message(cancelled[i], "CANCELLED\n");
+    }
 }
 
 // LIST
