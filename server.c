@@ -303,6 +303,9 @@ void handle_command(int index, const char *command) {
     else if (strncmp(command, "DENY ", 5) == 0) {
         handle_deny(index, command);
     }
+    else if (strncmp(command, "ACCEPT ", 7) == 0) {
+        handle_accept(index, command);
+    }
     else {
         send_message(clients[index]->client_socket, "204 UNKNOWN COMMAND\n");
     }
@@ -719,6 +722,70 @@ void handle_deny(int index, const char *command) {
 
     if (sender_socket != -1) {
         send_message(sender_socket, "CANCELLED\n");
+    }
+}
+
+// ACCEPT <challenge_id>
+void handle_accept(int index, const char *command) {
+    int my_socket = clients[index]->client_socket;
+    int id;
+
+    if (sscanf(command, "ACCEPT %d", &id) != 1) {
+        send_message(my_socket, "203 SYNTAX ERROR\n");
+        return;
+    }
+
+    const char *reply;
+    int sender_socket = -1;
+    int cancelled[MAX_CHALLENGES];
+    int n_cancelled = 0;
+
+    pthread_mutex_lock(&lock);
+
+    int state = clients[index]->state;
+    if (state != FREE) {
+        pthread_mutex_unlock(&lock);
+        handle_wrong_state(my_socket, FREE, state);
+        return;
+    }
+
+    Challenge *c = find_challenge(id);
+
+    if (c == NULL) {
+        reply = "216 UNKNOWN CHALLENGE\n";
+    } else if (c->receiver != index) {
+        reply = "223 NOT CHALLENGE RECEIVER\n";
+    } else {
+        ClientSession *sender = clients[c->sender];
+
+        if (sender == NULL) {
+            c->id = 0;
+            reply = "216 UNKNOWN CHALLENGE\n";
+        } else {
+            sender->state = INGAME;
+            clients[index]->state = INGAME;
+            sender_socket = sender->client_socket;
+
+            // Xóa lời mời vừa được chấp nhận.
+            c->id = 0;
+
+            // Hủy các lời mời khác gửi đến người nhận.
+            n_cancelled = cancel_challenges_to(index, cancelled);
+
+            reply = "100 OK\n";
+        }
+    }
+
+    pthread_mutex_unlock(&lock);
+
+    send_message(my_socket, reply);
+
+    if (sender_socket != -1) {
+        send_message(sender_socket, "ACCEPTED\n");
+    }
+
+    for (int i = 0; i < n_cancelled; i++) {
+        send_message(cancelled[i], "CANCELLED\n");
     }
 }
 
