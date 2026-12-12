@@ -25,7 +25,7 @@ Một yêu cầu có thể vi phạm nhiều điều kiện đồng thời. Nên
 ```mermaid
 flowchart TD
     A["1. Kiểm tra lệnh có vượt quá độ dài giới hạn không <br/> 227 MESSAGE_TOO_LONG"]
-    A --> B["2. Kiểm tra lệnh có tồn tại<br/>204 UNKNOWN_COMMAND"] 
+    A --> B["2. Kiểm tra lệnh có tồn tại<br/>204 UNKNOWN_COMMAND"]
     B --> C["3. Kiểm tra cú pháp và tham số<br/>203 SYNTAX_ERROR"]
     C --> D["4. Kiểm tra trạng thái client<br/>206, 209, 210, 214, 218, 219"]
     D --> E["5. Kiểm tra điều kiện nghiệp vụ<br/>Mã lỗi riêng của từng lệnh"]
@@ -320,14 +320,14 @@ Server logout tài khoản, xóa các lời mời đang gửi đến, xử lý k
 | `302 INVITE_CANCELLED <invite_id>` | Lời thách đấu đã bị hệ thống hủy |
 | `303 INVITE_DENIED` | Lời thách đấu gửi đi đã bị đối phương từ chối |
 | `304 INVITE_ACCEPTED` | Lời thách đấu gửi đi đã được đối phương chấp nhận |
-| `305 NEW_MATCH <match_id> <username1> <username2>` | Bắt đầu trận đấu với đối phương |
+| `305 NEW_MATCH <match_id> <username1> <username2>` | Bắt đầu trận đấu; username1 cầm X đi trước, username2 cầm O; bàn 15×15, tọa độ 0–14 |
 | `307 OPPONENT_MOVED <row> <column>` | Đối phương đánh ở ô <row> <column>|
 | `309 SERVER_FULL` | Server không thể nhận thêm kết nối|
 
 ### Thông báo kết thúc ván kèm log ván cờ
 
 ```text
-308 MATCH_END <start_time> <end_time> <number_of_moves> <winner> <reason> 
+308 MATCH_END <start_time> <end_time> <number_of_moves> <winner> <reason>
 <username1> <ip_address1> <score1>
 <username2> <ip_address2> <score2>
 <move_id> <username> <row> <col>
