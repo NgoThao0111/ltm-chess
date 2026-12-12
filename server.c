@@ -89,6 +89,7 @@ void handle_accept(int index, const char *command);
 void handle_deny(int index, const char *command);
 void handle_cancel(int index);
 void handle_move(int index, const char *command);
+void handle_surrender(int index, const char *command);
 
 int valid_username(const char *name); // kiểm tra username có hợp lệ không
 int valid_password(const char *password); // kiểm tra password có hợp lệ không
@@ -388,6 +389,9 @@ void handle_command(int index, const char *command) {
     }
     else if (is_command(command, "MOVE")) {
         handle_move(index, command);
+    }
+    else if (is_command(command, "SURRENDER")) {
+        handle_surrender(index, command);
     }
     else {
         send_message(clients[index]->client_socket, "204 UNKNOWN_COMMAND\n");
@@ -1245,4 +1249,39 @@ void finish_match(Match *match, int winner, const char *reason) {
     players[0]->state = FREE;
     players[1]->state = FREE;
     match->active = 0;
+}
+
+void handle_surrender(int index, const char *command) {
+    int my_socket = clients[index]->client_socket;
+
+    const char *p = command + strlen("SURRENDER");
+    while (isspace((unsigned char)*p)) p++;
+
+    if (*p != '\0') {
+        send_message(my_socket, "203 SYNTAX_ERROR\n");
+        return;
+    }
+
+    pthread_mutex_lock(&lock);
+
+    SessionState state = clients[index]->state;
+    if (state != INGAME) {
+        pthread_mutex_unlock(&lock);
+        handle_wrong_state(my_socket, INGAME, state);
+        return;
+    }
+
+    Match *match = find_match(index);
+    if (match == NULL) {
+        pthread_mutex_unlock(&lock);
+        send_message(my_socket, "999 UNKNOWN_ERROR\n");
+        return;
+    }
+
+    int loser = match->players[0] == index ? 0 : 1;
+
+    send_message(my_socket, "110 SURRENDER_SUCCESS\n");
+    finish_match(match, 1 - loser, "SURRENDER");
+
+    pthread_mutex_unlock(&lock);
 }
