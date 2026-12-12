@@ -84,9 +84,11 @@ void handle_challenge(int index, const char *command);
 void handle_accept(int index, const char *command);
 void handle_deny(int index, const char *command);
 void handle_cancel(int index);
+void handle_move(int index, const char *command);
 
 int valid_username(const char *name); // kiểm tra username có hợp lệ không
 int valid_password(const char *password); // kiểm tra password có hợp lệ không
+int is_command(const char *command, const char *name);
 
 // phải gọi khi mutex đang khóa
 
@@ -376,6 +378,9 @@ void handle_command(int index, const char *command) {
     }
     else if (strncmp(command, "ACCEPT ", 7) == 0) {
         handle_accept(index, command);
+    }
+    else if (is_command(command, "MOVE")) {
+        handle_move(index, command);
     }
     else {
         send_message(clients[index]->client_socket, "204 UNKNOWN_COMMAND\n");
@@ -953,4 +958,92 @@ Match *find_match(int index) {
         }
     }
     return NULL;
+}
+
+// Kiểm tra đúng tên lệnh
+int is_command(const char *command, const char *name) {
+    size_t length = strlen(name);
+
+    return strncmp(command, name, length) == 0 &&
+           (command[length] == '\0' ||
+            isspace((unsigned char)command[length]));
+}
+
+// Nhận đúng hai số nguyên, có khoảng trắng ngăn cách
+int parse_move(const char *command, long *row, long *column) {
+    const char *p = command + 4;
+    long values[2];
+
+    for (int i = 0; i < 2; i++) {
+        if (!isspace((unsigned char)*p)) return 0;
+
+        while (isspace((unsigned char)*p)) p++;
+
+        char *end;
+        values[i] = strtol(p, &end, 10);
+
+        if (end == p) return 0;
+        p = end;
+    }
+
+    while (isspace((unsigned char)*p)) p++;
+    if (*p != '\0') return 0;
+
+    *row = values[0];
+    *column = values[1];
+    return 1;
+}
+
+void handle_move(int index, const char *command) {
+    int my_socket = clients[index]->client_socket;
+    long row, column;
+
+    if (!parse_move(command, &row, &column)) {
+        send_message(my_socket, "203 SYNTAX_ERROR\n");
+        return;
+    }
+
+    pthread_mutex_lock(&lock);
+
+    SessionState state = clients[index]->state;
+    if (state != INGAME) {
+        pthread_mutex_unlock(&lock);
+        handle_wrong_state(my_socket, INGAME, state);
+        return;
+    }
+
+    Match *match = find_match(index);
+    const char *error = NULL;
+
+    if (match == NULL) {
+        error = "999 UNKNOWN_ERROR\n";
+    } else if (match->players[match->turn] != index) {
+        error = "220 NOT_IN_TURN\n";
+    } else if (row < 0 || row >= BOARD_SIZE || column < 0 || column >= BOARD_SIZE || match->board[row][column] != '\0') {
+        error = "221 INVALID_MOVE\n";
+    }
+
+    if (error != NULL) {
+        pthread_mutex_unlock(&lock);
+        send_message(my_socket, error);
+        return;
+    }
+
+    int player = match->turn;
+
+    match->board[row][column] = player == 0 ? 'X' : 'O';
+    match->moves[match->move_count++] =
+        (Move){(int)row, (int)column};
+
+    send_message(my_socket, "109 MOVE_SUCCESS\n");
+
+    char message[64];
+    snprintf(message, sizeof(message), "307 OPPONENT_MOVED %ld %ld\n", row, column);
+
+    int opponent = match->players[1 - player];
+    send_message(clients[opponent]->client_socket, message);
+
+    match->turn = 1 - player;
+
+    pthread_mutex_unlock(&lock);
 }
