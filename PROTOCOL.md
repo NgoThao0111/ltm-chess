@@ -24,10 +24,12 @@ Một yêu cầu có thể vi phạm nhiều điều kiện đồng thời. Nên
 
 ```mermaid
 flowchart TD
-    A["1. Kiểm tra lệnh có tồn tại<br/>204 UNKNOWN COMMAND"] --> B["2. Kiểm tra cú pháp và tham số<br/>203 SYNTAX ERROR"]
-    B --> C["3. Kiểm tra trạng thái client<br/>206, 209, 210, 214, 218, 219"]
-    C --> D["4. Kiểm tra điều kiện nghiệp vụ<br/>Mã lỗi riêng của từng lệnh"]
-    D --> E["5. Thực hiện và cập nhật dữ liệu<br/>100 OK hoặc 999 UNKNOWN ERROR"]
+    A["1. Kiểm tra lệnh có vượt quá độ dài giới hạn không <br/> 227 MESSAGE_TOO_LONG"]
+    A --> B["2. Kiểm tra lệnh có tồn tại<br/>204 UNKNOWN_COMMAND"] 
+    B --> C["3. Kiểm tra cú pháp và tham số<br/>203 SYNTAX_ERROR"]
+    C --> D["4. Kiểm tra trạng thái client<br/>206, 209, 210, 214, 218, 219"]
+    D --> E["5. Kiểm tra điều kiện nghiệp vụ<br/>Mã lỗi riêng của từng lệnh"]
+    E --> F["6. Thực hiện và cập nhật dữ liệu<br/>1xx (Success) hoặc 999 UNKNOWN_ERROR"]
 ```
 
 ## Đặc tả các lệnh và response
@@ -40,9 +42,9 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 
 | Trạng thái hiện tại | Response |
 |---|---|
-| FREE | `206 ALREADY LOGGED IN` |
-| INVITING | `206 ALREADY LOGGED IN` |
-| INGAME | `206 ALREADY LOGGED IN` |
+| FREE | `206 ALREADY_LOGGED_IN` |
+| INVITING | `206 ALREADY_LOGGED_IN` |
+| INGAME | `206 ALREADY_LOGGED_IN` |
 
 #### 1. REGISTER
 
@@ -54,10 +56,10 @@ REGISTER <username> <password>
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK` | Đăng ký thành công |
-| `200 USERNAME IN USE` | Tên đăng nhập đã tồn tại |
-| `201 INVALID USERNAME` | Tên đăng nhập không hợp lệ |
-| `202 INVALID PASSWORD` | Mật khẩu không hợp lệ |
+| `101 REGISTER_SUCCESS` | Đăng ký thành công |
+| `200 USERNAME_IN_USE` | Tên đăng nhập đã tồn tại |
+| `201 INVALID_USERNAME` | Tên đăng nhập không hợp lệ |
+| `202 INVALID_PASSWORD` | Mật khẩu không hợp lệ |
 
 Trạng thái sau khi thành công: `CONNECTED`.
 
@@ -71,9 +73,9 @@ LOGIN <username> <password>
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK <score> <rank>` | Đăng nhập thành công |
-| `205 WRONG USERNAME OR PASSWORD` | Tài khoản không tồn tại hoặc mật khẩu sai |
-| `207 ACCOUNT IN USE` | Tài khoản đã đăng nhập trên socket khác |
+| `102 LOGIN_SUCCESS <score> <rank>` | Đăng nhập thành công |
+| `205 WRONG_USERNAME_OR_PASSWORD` | Tài khoản không tồn tại hoặc mật khẩu sai |
+| `207 ACCOUNT_IN_USE` | Tài khoản đã đăng nhập trên socket khác |
 
 Trạng thái sau khi thành công: `FREE`.
 
@@ -87,9 +89,9 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 
 | Trạng thái hiện tại | Response |
 |---|---|
-| CONNECTED | `209 NOT AUTHENTICATED` |
-| INVITING | `214 ALREADY INVITING` |
-| INGAME | `210 ALREADY IN GAME` |
+| CONNECTED | `209 NOT_AUTHENTICATED` |
+| INVITING | `214 ALREADY_INVITING` |
+| INGAME | `210 ALREADY_IN_GAME` |
 
 #### 3. LOGOUT
 
@@ -101,7 +103,7 @@ LOGOUT
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK` | Đăng xuất thành công |
+| `103 LOGOUT_SUCCESS` | Đăng xuất thành công |
 
 Trạng thái sau khi thành công: `CONNECTED`.
 
@@ -118,18 +120,15 @@ LIST
 Success response:
 
 ```text
-100 OK
+104 LIST_SUCCESS <number_of_players>
 <username> <rank> <score>
 <username> <rank> <score>
-...
-Available players: <number_of_players>
 ```
 
 Ví dụ:
 
 ```text
-100 OK
-Available players: 3
+104 LIST_SUCCESS 3
 player1 3 30
 player2 5 24
 player3 7 18
@@ -138,8 +137,7 @@ player3 7 18
 Nếu không có người chơi phù hợp:
 
 ```text
-100 OK
-Available players: 0
+104 LIST_SUCCESS 0
 ```
 
 Vì LIST liệt kê những người chơi **có thể khiêu chiến**, danh sách nên thỏa mãn các điều kiện:
@@ -147,7 +145,6 @@ Vì LIST liệt kê những người chơi **có thể khiêu chiến**, danh s�
 - Đang ở trạng thái `FREE`.
 - Không phải chính người gửi yêu cầu.
 - Chênh lệch thứ hạng không quá 10 bậc.
-- Không có lời mời đang chờ từ người đó gửi đến mình.
 
 Server vẫn phải kiểm tra lại các điều kiện khi nhận `CHALLENGE`, vì danh sách có thể đã lỗi thời.
 
@@ -163,13 +160,13 @@ CHALLENGE <username>
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK <challenge_id>` | Gửi lời mời thành công |
-| `208 SELF CHALLENGE` | Thách đấu chính mình |
-| `211 PLAYER OFFLINE` | Đối phương không online |
-| `212 UNKNOWN USERNAME` | Tài khoản đối phương không tồn tại |
-| `213 RANK INVALID` | Chênh lệch thứ hạng quá 10 bậc |
-| `215 PLAYER INVITING` | Đối phương đang gửi lời mời |
-| `217 PLAYER IN GAME` | Đối phương đang trong trận đấu |
+| `105 CHALLENGE_SENT <invite_id>` | Gửi lời mời thành công |
+| `208 SELF_CHALLENGE` | Thách đấu chính mình |
+| `211 PLAYER_OFFLINE` | Đối phương không online |
+| `212 UNKNOWN_USERNAME` | Tài khoản đối phương không tồn tại |
+| `213 RANK_INVALID` | Chênh lệch thứ hạng quá 10 bậc |
+| `215 PLAYER_NOT_FREE` | Đối phương đang không rảnh |
+| `217 SERVER_INVITE_FULL` | Hệ thống không thể tạo thêm lời mời |
 
 Trạng thái sau khi thành công: `INVITING`.
 Trạng thái của người nhận vẫn là `FREE`.
@@ -182,14 +179,14 @@ Khi client gửi lệnh này, hủy toàn bộ lời mời có người nhận l
 Request:
 
 ```text
-ACCEPT <challenge_id>
+ACCEPT <invite_id>
 ```
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK` | Chấp nhận lời mời thành công |
-| `216 UNKNOWN CHALLENGE` | Lời mời không tồn tại hoặc không còn hiệu lực |
-| `223 NOT CHALLENGE RECEIVER` | Client không phải người nhận lời mời |
+| `106 ACCEPT_SUCCESS` | Chấp nhận lời mời thành công |
+| `216 UNKNOWN_INVITE` | Lời mời không tồn tại hoặc không còn hiệu lực |
+| `223 NOT_INVITE_RECEIVER` | Client không phải người nhận lời mời |
 
 Trạng thái sau khi thành công:
 
@@ -203,14 +200,14 @@ Server đồng thời hủy tất cả lời mời đang chờ khác liên quan 
 Request:
 
 ```text
-DENY <challenge_id>
+DENY <invite_id>
 ```
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK` | Từ chối lời mời thành công |
-| `216 UNKNOWN CHALLENGE` | Lời mời không tồn tại hoặc không còn hiệu lực |
-| `223 NOT CHALLENGE RECEIVER` | Client không phải người nhận lời mời |
+| `107 DENY_SUCCESS` | Từ chối lời mời thành công |
+| `216 UNKNOWN_INVITE` | Lời mời không tồn tại hoặc không còn hiệu lực |
+| `223 NOT_INVITE_RECEIVER` | Client không phải người nhận lời mời |
 
 Trạng thái sau khi thành công:
 
@@ -227,29 +224,24 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 
 | Trạng thái hiện tại | Response |
 |---|---|
-| CONNECTED | `209 NOT AUTHENTICATED` |
-| FREE | `218 NOT INVITING` |
-| INGAME | `210 ALREADY IN GAME` |
+| CONNECTED | `209 NOT_AUTHENTICATED` |
+| FREE | `218 NOT_INVITING` |
+| INGAME | `210 ALREADY_IN_GAME` |
 
 #### 8. CANCEL
 
 Request:
 
 ```text
-CANCEL <challenge_id>
+CANCEL
 ```
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK` | Hủy lời mời thành công |
-| `216 UNKNOWN CHALLENGE` | Lời mời không tồn tại hoặc không còn hiệu lực |
-| `222 NOT CHALLENGE SENDER` | Client không phải người gửi lời mời |
+| `108 CANCEL_SUCCESS` | Hủy lời mời thành công |
+| `222 CANNOT_CANCEL` | Không thể hủy lời mời |
 
 Trạng thái sau khi thành công: `FREE`.
-
-**Một điểm có thể đơn giản hóa:** Vì mỗi người chơi chỉ được gửi một lời mời tại một thời điểm, lệnh `CANCEL` thực tế không nhất thiết cần tham số `challenge_id`. Server có thể tự xác định lời mời mà client đang gửi.
-
-Tuy nhiên, giữ `CANCEL <challenge_id>` sẽ giúp giao thức nhất quán với `ACCEPT` và `DENY`, đồng thời tránh thao tác nhầm lời mời.
 
 ---
 
@@ -261,9 +253,9 @@ Nếu gọi lệnh thuộc nhóm này ở trạng thái khác:
 
 | Trạng thái hiện tại | Response |
 |---|---|
-| CONNECTED | `209 NOT AUTHENTICATED` |
-| FREE | `219 NOT IN GAME` |
-| INVITING | `219 NOT IN GAME` |
+| CONNECTED | `209 NOT_AUTHENTICATED` |
+| FREE | `219 NOT_INGAME` |
+| INVITING | `219 NOT_INGAME` |
 
 #### 9. MOVE
 
@@ -275,13 +267,13 @@ MOVE <row> <column>
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK` | Nước đi thành công |
-| `220 NOT IN TURN` | Chưa đến lượt |
-| `221 INVALID MOVE` | Nước đi không hợp lệ |
+| `109 MOVE_SUCCESS` | Nước đi thành công |
+| `220 NOT_IN_TURN` | Chưa đến lượt |
+| `221 INVALID_MOVE` | Nước đi không hợp lệ |
 
-Các trường hợp `INVALID MOVE` bao gồm tọa độ nằm ngoài bàn cờ hoặc ô cờ đã được đánh.
+Các trường hợp `INVALID_MOVE` bao gồm tọa độ nằm ngoài bàn cờ hoặc ô cờ đã được đánh.
 
-Nếu tham số không phải số nguyên hoặc thiếu tham số, trả về `203 SYNTAX ERROR`.
+Nếu tham số không phải số nguyên hoặc thiếu tham số, trả về `203 SYNTAX_ERROR`.
 
 Trạng thái sau khi thành công:
 
@@ -298,9 +290,47 @@ SURRENDER
 
 | Response | Ý nghĩa |
 |---|---|
-| `100 OK` | Xin đầu hàng thành công |
+| `110 SURRENDER_SUCCESS` | Xin đầu hàng thành công |
 
 Server xử lý người xin đầu hàng thua cuộc, cập nhật điểm số, kết quả và log trận đấu.
 
 Trạng thái sau khi thành công: cả hai người chơi chuyển sang `FREE`.
+
+### Gọi được ở mọi trạng thái
+#### 11. QUIT
+
+Request:
+
+```text
+QUIT
+```
+
+| Response | Ý nghĩa |
+|---|---|
+| `111 QUIT_SUCCESS` | Thoát thành công |
+
+Server logout tài khoản, xóa các lời mời đang gửi đến, xử lý kết quả trận đấu thành thua cuộc, cập nhật điểm số, kết quả và log trận đấu, chuyển trạng thái đối phương sang `FREE`.
+
+## Thông báo từ server
+### Thông báo sự kiện
+
+| Response | Ý nghĩa |
+|---|---|
+| `301 NEW_INVITE <invite_id> <username>` | Có lời thách đấu gửi đến với id là <invite_id> từ <username> |
+| `302 INVITE_CANCELLED <invite_id>` | Lời thách đấu đã bị hệ thống hủy |
+| `303 INVITE_DENIED` | Lời thách đấu gửi đi đã bị đối phương từ chối |
+| `304 INVITE_ACCEPTED` | Lời thách đấu gửi đi đã được đối phương chấp nhận |
+| `305 NEW_MATCH <match_id> <username1> <username2>` | Bắt đầu trận đấu với đối phương |
+| `307 OPPONENT_MOVED <row> <column>` | Đối phương đánh ở ô <row> <column>|
+| `309 SERVER_FULL` | Server không thể nhận thêm kết nối|
+
+### Thông báo kết thúc ván kèm log ván cờ
+
+```text
+308 MATCH_END <start_time> <end_time> <number_of_moves> <winner> <reason> 
+<username1> <ip_address1> <score1>
+<username2> <ip_address2> <score2>
+<move_id> <username> <row> <col>
+<move_id> <username> <row> <col>
+```
 

@@ -27,8 +27,8 @@ Server lắng nghe ở cổng **8080**. Client kết nối tới `127.0.0.1:8080
 | 3 | Đăng ký và quản lý tài khoản | 2 | Xong |
 | 4 | Đăng nhập và quản lý phiên | 2 | Xong |
 | 5 | Danh sách người chơi sẵn sàng | 2 | Xong |
-| 6 | Thách đấu (chênh hạng ±10) | 2 | Chưa làm |
-| 7 | Nhận / từ chối thách đấu | 1 | Chưa làm |
+| 6 | Thách đấu (chênh hạng ±10) | 2 | Xong |
+| 7 | Nhận / từ chối thách đấu | 1 | Xong |
 | 8 | Chuyển thông tin nước đi | 2 | Chưa làm |
 | 9 | Kiểm tra nước đi hợp lệ | 1 | Chưa làm |
 | 10 | Xác định kết quả thắng/thua/hoà | 1 | Chưa làm |

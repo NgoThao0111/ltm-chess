@@ -13,6 +13,7 @@
 #define BUFFER 1024
 #define USER_FILE "users.txt"   // file lưu tài khoản
 #define NAME_LEN 32             // độ dài tối đa của username/password
+#define MAX_INVITES MAX_CLIENTS  // mỗi người chỉ gửi 1 lời mời cùng 1 lúc
 
 typedef enum SessionState {
     CONNECTED,
@@ -28,18 +29,17 @@ typedef struct {
     SessionState state;
     char username[NAME_LEN]; 
     int score; 
-} ClientSession;
 
-#define MAX_CHALLENGES MAX_CLIENTS  // mỗi người chỉ gửi 1 lời mời lúc một
+} ClientSession;
 
 typedef struct {
     int id;
-    int sender; //người gửi
-    int receiver;  //người nhận
-} Challenge;
+    int sender_index; //người gửi
+    int receiver_index;  //người nhận
+} Invite;
 
-Challenge challenges[MAX_CHALLENGES];
-int next_challenge_id = 1;
+Invite invites[MAX_INVITES];
+int next_invite_id = 1; 
 
 typedef struct {
     char username[NAME_LEN];
@@ -60,26 +60,31 @@ void handle_list(int index);
 void handle_challenge(int index, const char *command);
 void handle_accept(int index, const char *command);
 void handle_deny(int index, const char *command);
-void handle_cancel(int index, const char *command);
+void handle_cancel(int index);
 
 int valid_username(const char *name); // kiểm tra username có hợp lệ không
 int valid_password(const char *password); // kiểm tra password có hợp lệ không
 
 // phải gọi khi mutex đang khóa
+
 int find_account(const char *username, Account *result); // tìm account bằng username, gán account tìm được vào địa chỉ được truyền vào
 int add_account(const Account *acc); // thêm account vào file users.txt
 int get_rank(int score);
 int is_online(const char *username);
 int find_client_by_username(const char *username);  // trả về index, -1 nếu không có
-Challenge *find_challenge(int id);   // NULL nếu không có
-Challenge *add_challenge(int sender, int receiver);      // NULL nếu hết chỗ
-int cancel_challenges_to(int receiver, int sockets[]); 
+Invite *find_invite(int id);   // NULL nếu không có
+Invite *add_invite(int sender, int receiver);      // NULL nếu hết chỗ
+int cancel_invites_to(int receiver, int sockets[], Invite cancelled_invites[]); 
 
 // hạn chế gọi khi mutex đang khóa 
 void handle_wrong_state(int client_socket, SessionState state, SessionState current_state);
 
+
+// khi send_message cho client thuộc thread khác, chưa giải quyết vấn đề file descriptor của socket có thể bị gắn cho 1 client khác rồi 
+// gpt bảo là dùng dup cho socket đó nhưng cần sửa nhiều nên chưa thêm vào
 #define SEND_OK 0
 #define SEND_ERROR -1
+// gửi message cho đến khi gặp '\0'
 int send_message(int client_socket, const char *message) {
     int length = strlen(message);
     int total_sent = 0;
@@ -108,6 +113,7 @@ int send_message(int client_socket, const char *message) {
 #define READ_ERROR -1
 #define READ_TOO_LONG -2
 #define READ_INVALID_MESSAGE -3
+// Nhận từng char message bằng cách gọi recv liên tục cho đến khi gặp '\n' nhưng nếu gặp '\0' trước thì báo lỗi
 int read_message(int client_socket, char *message, int size) {
     if (message == NULL || size < 1) return READ_ERROR;
     int i = 0;
@@ -167,7 +173,7 @@ int main() {
         return 1;
     }
 
-    if(listen(server_socket, 5) == -1) {
+    if(listen(server_socket, MAX_CLIENTS) == -1) {
         perror("listen");
         close(server_socket);
         return 1;
@@ -207,7 +213,7 @@ int main() {
         // Nếu index = -1 nghĩa là mảng clients đã đầy, không còn chỗ trống cho client mới
         if (index == -1) {
             pthread_mutex_unlock(&lock);
-            char *message = "ERR server is full\n";
+            char *message = "309 SERVER_FULL\n";
             // MSG_DONTWAIT: hàm send sẽ không chặn server, server vẫn tiếp tục chạy bình thường
             send(client_socket, message, strlen(message), MSG_DONTWAIT | MSG_NOSIGNAL);
             close(client_socket);
@@ -219,7 +225,7 @@ int main() {
             pthread_mutex_unlock(&lock);
             // stderr là luồng xuất lỗi, dùng để in ra các thông báo lỗi, vẫn hiển thị trên terminal nhưng có thể lưu riêng các log gồm các thông báo lỗi ra 1 file riêng
             fprintf(stderr, "malloc failed: %s\n", strerror(errno));
-            char *message = "ERR server cannot allocate memory for client\n";
+            char *message = "309 SERVER_FULL\n";
             send(client_socket, message, strlen(message), MSG_DONTWAIT | MSG_NOSIGNAL);
             close(client_socket);
             continue;
@@ -235,7 +241,7 @@ int main() {
             pthread_mutex_unlock(&lock);
             free(session);
             fprintf(stderr, "pthread_create: %s\n", strerror(result));
-            char *message = "ERR server cannot create thread for client\n";
+            char *message = "309 SERVER_FULL\n";
             send(client_socket, message, strlen(message), MSG_DONTWAIT | MSG_NOSIGNAL);
             close(client_socket);
             continue;
@@ -264,39 +270,45 @@ void* handle_client(void *arg) {
             handle_command(session->array_index, command);
         }
         else if(result == READ_TOO_LONG) {
-            if(send_message(session->client_socket, "ERR command too long, max length 1023\n") == -1) break;
+            if(send_message(session->client_socket, "227 MESSAGE_TOO_LONG\n") == -1) break;
         }
         else if(result == READ_INVALID_MESSAGE) {
-            if(send_message(session->client_socket, "ERR command had invalid \\0\n") == -1) break;
+            if(send_message(session->client_socket, "203 SYNTAX_ERROR \\0\n") == -1) break;
         }
         // Nghĩa là nếu result là READ_ERROR hay READ_DISCONNECTED thì sẽ dừng client luôn
         else break;
     }
-    int cancelled[MAX_CHALLENGES];
+    Invite cancelled_invites[MAX_INVITES];
+    int cancelled[MAX_INVITES];
+    char reply[64];
 
     pthread_mutex_lock(&lock);
 
     // Hủy các lời mời gửi đến người vừa thoát.
-    int n_cancelled = cancel_challenges_to(
-        session->array_index,
-        cancelled
-    );
-
+    int n_cancelled = cancel_invites_to(session->array_index, cancelled, cancelled_invites);
+    cancelled_invites[n_cancelled].id = -1;
     // Xóa lời mời do người vừa thoát gửi đi.
-    for (int i = 0; i < MAX_CHALLENGES; i++) {
-        if (challenges[i].id != 0 &&
-            challenges[i].sender == session->array_index) {
-            challenges[i].id = 0;
+    for (int i = 0; i < MAX_INVITES; i++) {
+        if (invites[i].id != 0 && invites[i].sender_index == session->array_index) {
+            cancelled_invites[n_cancelled] = invites[i];
+            cancelled[n_cancelled] = clients[invites[i].receiver_index]->client_socket;
+            invites[i].id = 0;
+            break; // vì mỗi người chỉ được phép gửi 1 lời mời cùng 1 lúc
         }
     }
-
     clients[session->array_index] = NULL;
 
     pthread_mutex_unlock(&lock);
 
     for (int i = 0; i < n_cancelled; i++) {
-        send_message(cancelled[i], "CANCELLED\n");
+        snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
+        send_message(cancelled[i], reply);
     }
+    if(cancelled_invites[n_cancelled].id != -1) {
+        snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[n_cancelled].id);
+        send_message(cancelled[n_cancelled], reply);
+    }
+
     close(session->client_socket);
     free(session);
     return NULL;
@@ -318,8 +330,8 @@ void handle_command(int index, const char *command) {
     else if (strncmp(command, "CHALLENGE ", 10) == 0) {
         handle_challenge(index, command);
     }
-    else if (strncmp(command, "CANCEL ", 7) == 0) {
-        handle_cancel(index, command);
+    else if (strcmp(command, "CANCEL") == 0) {
+        handle_cancel(index);
     }
     else if (strncmp(command, "DENY ", 5) == 0) {
         handle_deny(index, command);
@@ -328,7 +340,7 @@ void handle_command(int index, const char *command) {
         handle_accept(index, command);
     }
     else {
-        send_message(clients[index]->client_socket, "204 UNKNOWN COMMAND\n");
+        send_message(clients[index]->client_socket, "204 UNKNOWN_COMMAND\n");
     }
 }
 
@@ -339,48 +351,48 @@ void handle_wrong_state(int client_socket, SessionState state, SessionState curr
         return;
     }
     if(state == CONNECTED) {
-        send_message(client_socket, "206 ALREADY LOGGED IN\n");
+        send_message(client_socket, "206 ALREADY_LOGGED_IN\n");
         return;
     }
     if(state == FREE) {
         if(current_state == CONNECTED) {
-            send_message(client_socket, "209 NOT AUTHENTICATED\n");
+            send_message(client_socket, "209 NOT_AUTHENTICATED\n");
             return;
         }
         if(current_state == INVITING) {
-            send_message(client_socket, "214 ALREADY INVITING\n");
+            send_message(client_socket, "214 ALREADY_INVITING\n");
             return;
         }
         if(current_state == INGAME) {
-            send_message(client_socket, "210 ALREADY IN GAME\n");
+            send_message(client_socket, "210 ALREADY_IN_GAME\n");
             return;
         }
     }
     if(state == INVITING) {
         if(current_state == CONNECTED) {
-            send_message(client_socket, "209 NOT AUTHENTICATED\n");
+            send_message(client_socket, "209 NOT_AUTHENTICATED\n");
             return;
         }
         if(current_state == FREE) {
-            send_message(client_socket, "218 NOT INVITING\n");
+            send_message(client_socket, "218 NOT_INVITING\n");
             return;
         }
         if(current_state == INGAME) {
-            send_message(client_socket, "210 ALREADY IN GAME\n");
+            send_message(client_socket, "210 ALREADY_IN_GAME\n");
             return;
         }
     }
     if(state == INGAME) {
         if(current_state == CONNECTED) {
-            send_message(client_socket, "209 NOT AUTHENTICATED\n");
+            send_message(client_socket, "209 NOT_AUTHENTICATED\n");
             return;
         }
         if(current_state == FREE) {
-            send_message(client_socket, "219 NOT IN GAME\n");
+            send_message(client_socket, "219 NOT_INGAME\n");
             return;
         }
         if(current_state == INVITING) {
-            send_message(client_socket, "219 NOT IN GAME\n");
+            send_message(client_socket, "219 NOT_INGAME\n");
             return;
         }
     }
@@ -400,15 +412,15 @@ void handle_register(int index, const char *command) {
     }
     Account acc;
     if (sscanf(command, "REGISTER %31s %31s", acc.username, acc.password) != 2) {
-        send_message(client_socket, "203 SYNTAX ERROR\n");
+        send_message(client_socket, "203 SYNTAX_ERROR\n");
         return;
     }
     if (!valid_username(acc.username)) {
-        send_message(client_socket, "201 INVALID USERNAME\n");
+        send_message(client_socket, "201 INVALID_USERNAME\n");
         return;
     }
     if (!valid_password(acc.password)) {
-        send_message(client_socket, "202 INVALID PASSWORD\n");
+        send_message(client_socket, "202 INVALID_PASSWORD\n");
         return;
     }
     acc.score = 0;  // mặc định 0 điểm
@@ -416,11 +428,11 @@ void handle_register(int index, const char *command) {
     const char *reply;
     pthread_mutex_lock(&lock);
     if (find_account(acc.username, NULL)) {
-        reply = "200 USERNAME IN USE\n";
+        reply = "200 USERNAME_IN_USE\n";
     } else if (add_account(&acc) == -1) {
-        reply = "999 UNKNOWN ERROR\n";
+        reply = "999 UNKNOWN_ERROR\n";
     } else {
-        reply = "100 OK\n";
+        reply = "101 REGISTER_SUCCESS\n";
         printf("New account: %s\n", acc.username);
         fflush(stdout);
     }
@@ -484,7 +496,7 @@ void handle_login(int index, const char *command) {
     }
     char username[NAME_LEN], password[NAME_LEN];
     if(sscanf(command, "LOGIN %31s %31s", username, password) != 2) {
-        send_message(clients[index]->client_socket, "203 SYNTAX ERROR\n");
+        send_message(clients[index]->client_socket, "203 SYNTAX_ERROR\n");
         return;
     }
     char reply[64];
@@ -492,11 +504,11 @@ void handle_login(int index, const char *command) {
     pthread_mutex_lock(&lock);
     if (!find_account(username, &acc) || strcmp(acc.password, password) != 0) {
         pthread_mutex_unlock(&lock);
-        send_message(clients[index]->client_socket, "205 WRONG USERNAME OR PASSWORD\n");
+        send_message(clients[index]->client_socket, "205 WRONG_USERNAME_OR_PASSWORD\n");
     } 
     else if (is_online(username)) {
         pthread_mutex_unlock(&lock);
-        send_message(clients[index]->client_socket, "207 ACCOUNT IN USE\n");
+        send_message(clients[index]->client_socket, "207 ACCOUNT_IN_USE\n");
     } 
     else {
         strcpy(clients[index]->username, username);
@@ -504,7 +516,7 @@ void handle_login(int index, const char *command) {
         clients[index]->state = FREE;
         clients[index]->score = acc.score;
         pthread_mutex_unlock(&lock);
-        snprintf(reply, sizeof(reply), "100 OK %d %d\n", acc.score, rank);
+        snprintf(reply, sizeof(reply), "102 LOGIN_SUCCESS %d %d\n", acc.score, rank);
         send_message(clients[index]->client_socket, reply);
         printf("User %s logged in\n", username);
         fflush(stdout);
@@ -539,7 +551,9 @@ int get_rank(int score) {
 // LOGOUT
 void handle_logout(int index) {
     int my_socket = clients[index]->client_socket;
-    int cancelled[MAX_CHALLENGES];
+    int cancelled[MAX_INVITES];
+    char username[NAME_LEN];
+    Invite cancelled_invites[MAX_INVITES];
 
     pthread_mutex_lock(&lock);
 
@@ -551,19 +565,23 @@ void handle_logout(int index) {
     }
 
     // Hủy lời mời gửi, đưa người gửi về FREE.
-    int n_cancelled = cancel_challenges_to(index, cancelled);
+    int n_cancelled = cancel_invites_to(index, cancelled, cancelled_invites);
+    char reply[64];
+    strcpy(username, clients[index]->username);
 
     clients[index]->state = CONNECTED;
     clients[index]->username[0] = '\0';
     clients[index]->score = -1;
 
     pthread_mutex_unlock(&lock);
-
-    send_message(my_socket, "100 OK\n");
-
-    for (int i = 0; i < n_cancelled; i++) {
-        send_message(cancelled[i], "CANCELLED\n");
+    send_message(my_socket, "103 LOGOUT_SUCCESS\n");
+        for (int i = 0; i < n_cancelled; i++) {
+        snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
+        send_message(cancelled[i], reply);
     }
+
+    printf("User %s logged out\n", username);
+    fflush(stdout);
 }
 
 // LIST
@@ -586,7 +604,7 @@ void handle_list(int index) {
             }
         }
     }
-    snprintf(reply[0], sizeof(reply[0]), "Available players: %d\n", count);
+    snprintf(reply[0], sizeof(reply[0]), "104 LIST_SUCCESS %d\n", count);
     pthread_mutex_unlock(&lock);
     for(int i = 0; i <= count; i++) {
         send_message(clients[index]->client_socket, reply[i]);
@@ -607,14 +625,15 @@ void handle_challenge(int index, const char *command) {
     int my_socket = clients[index]->client_socket;
     char target_name[NAME_LEN];
     if (sscanf(command, "CHALLENGE %31s", target_name) != 1) {
-        send_message(my_socket, "203 SYNTAX ERROR\n");
+        send_message(my_socket, "203 SYNTAX_ERROR\n");
         return;
     }
 
     char ok[64], msg[BUFFER], my_name[NAME_LEN];
     const char *reply;
-    int cancelled[MAX_CHALLENGES], n_cancelled = 0;
-    int target_socket = -1, challenge_id = 0;
+    int cancelled[MAX_INVITES], n_cancelled = 0;
+    Invite cancelled_invites[MAX_INVITES];
+    int target_socket = -1, invite_id = 0;
 
     pthread_mutex_lock(&lock);
     int state = clients[index]->state;
@@ -624,30 +643,28 @@ void handle_challenge(int index, const char *command) {
         return;
     }
     strcpy(my_name, clients[index]->username);
-    int target = find_client_by_username(target_name);
+    int target_index = find_client_by_username(target_name);
 
     if (strcmp(target_name, my_name) == 0) {
-        reply = "208 SELF CHALLENGE\n";
-    } else if (target == -1) {
+        reply = "208 SELF_CHALLENGE\n";
+    } else if (target_index == -1) {
         // không online: có tài khoản thì 211, không có thì 212
-        reply = find_account(target_name, NULL) ? "211 PLAYER OFFLINE\n" : "212 UNKNOWN USERNAME\n";
-    } else if (clients[target]->state == INVITING) {
-        reply = "215 PLAYER INVITING\n";
-    } else if (clients[target]->state == INGAME) {
-        reply = "217 PLAYER IN GAME\n";
-    } else if (abs(get_rank(clients[index]->score) - get_rank(clients[target]->score)) > 10) {
-        reply = "213 RANK INVALID\n";
+        reply = find_account(target_name, NULL) ? "211 PLAYER_OFFLINE\n" : "212 UNKNOWN_USERNAME\n";
+    } else if (clients[target_index]->state != FREE) {
+        reply = "215 PLAYER_NOT_FREE\n";
+    } else if (abs(get_rank(clients[index]->score) - get_rank(clients[target_index]->score)) > 10) {
+        reply = "213 RANK_INVALID\n";
     } else {
-        Challenge *c = add_challenge(index, target);
+        Invite *c = add_invite(index, target_index);
         if (c == NULL) {
-            reply = "999 UNKNOWN ERROR\n";
+            reply = "217 SERVER_INVITE_FULL\n";
         } else {
             clients[index]->state = INVITING;
-            challenge_id = c->id;
-            target_socket = clients[target]->client_socket;
+            invite_id = c->id;
+            target_socket = clients[target_index]->client_socket;
             //gửi lời mời thì hủy mọi lời mời đang gửi tới mình
-            n_cancelled = cancel_challenges_to(index, cancelled);
-            snprintf(ok, sizeof(ok), "100 OK %d\n", challenge_id);
+            n_cancelled = cancel_invites_to(index, cancelled, cancelled_invites);
+            snprintf(ok, sizeof(ok), "105 CHALLENGE_SENT %d\n", invite_id);
             reply = ok;
         }
     }
@@ -655,24 +672,21 @@ void handle_challenge(int index, const char *command) {
 
     send_message(my_socket, reply);
     if (target_socket != -1) {
-        snprintf(msg, sizeof(msg), "INVITE %d %s\n", challenge_id, my_name);
+        snprintf(msg, sizeof(msg), "301 NEW_INVITE %d %s\n", invite_id, my_name);
         send_message(target_socket, msg);
     }
     for (int i = 0; i < n_cancelled; i++) {
-        send_message(cancelled[i], "CANCELLED\n");
+        snprintf(msg, sizeof(msg), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
+        send_message(cancelled[i], msg);
     }
 }
 
 // CANCEL <challenge_id>
-void handle_cancel(int index, const char *command) {
+void handle_cancel(int index) {
     int my_socket = clients[index]->client_socket;
-    int id;
-    if (sscanf(command, "CANCEL %d", &id) != 1) {
-        send_message(my_socket, "203 SYNTAX ERROR\n");
-        return;
-    }
 
     const char *reply;
+    char cancel_message[64];
     int receiver_socket = -1;
 
     pthread_mutex_lock(&lock);
@@ -682,26 +696,28 @@ void handle_cancel(int index, const char *command) {
         handle_wrong_state(my_socket, INVITING, state);
         return;
     }
-    Challenge *c = find_challenge(id);
-    if (c == NULL) {
-        reply = "216 UNKNOWN CHALLENGE\n";
-    } else if (c->sender != index) {
-        reply = "222 NOT CHALLENGE SENDER\n";
-    } else {
-        ClientSession *receiver = clients[c->receiver];
-        if (receiver != NULL) {
-            receiver_socket = receiver->client_socket;
+    Invite tmp;
+    tmp.id = 0;
+    for (int i = 0; i < MAX_INVITES; i++) {
+        if (invites[i].id != 0 && invites[i].sender_index == index) {
+            tmp = invites[i];
+            receiver_socket = clients[invites[i].receiver_index]->client_socket;
+            invites[i].id = 0;
+            break; // vì mỗi người chỉ được phép gửi 1 lời mời cùng 1 lúc
         }
-
-        c->id = 0;
+    }
+    if (tmp.id == 0) {
+        reply = "222 CANNOT_CANCEL\n";
+    } else {
         clients[index]->state = FREE;
-        reply = "100 OK\n";
+        reply = "108 CANCEL_SUCCESS\n";
     }
     pthread_mutex_unlock(&lock);
 
     send_message(my_socket, reply);
-    if (receiver_socket != -1) {
-        send_message(receiver_socket, "CANCELLED\n");
+    if (receiver_socket != -1 && tmp.id != 0) {
+        snprintf(cancel_message, sizeof(cancel_message), "302 INVITE_CANCELLED %d\n", tmp.id);
+        send_message(receiver_socket, cancel_message);
     }
 }
 
@@ -711,7 +727,7 @@ void handle_deny(int index, const char *command) {
     int id;
 
     if (sscanf(command, "DENY %d", &id) != 1) {
-        send_message(my_socket, "203 SYNTAX ERROR\n");
+        send_message(my_socket, "203 SYNTAX_ERROR\n");
         return;
     }
 
@@ -727,14 +743,14 @@ void handle_deny(int index, const char *command) {
         return;
     }
 
-    Challenge *c = find_challenge(id);
+    Invite *c = find_invite(id);
 
     if (c == NULL) {
-        reply = "216 UNKNOWN CHALLENGE\n";
-    } else if (c->receiver != index) {
-        reply = "223 NOT CHALLENGE RECEIVER\n";
+        reply = "216 UNKNOWN_CHALLENGE\n";
+    } else if (c->receiver_index != index) {
+        reply = "223 NOT_CHALLENGE_RECEIVER\n";
     } else {
-        ClientSession *sender = clients[c->sender];
+        ClientSession *sender = clients[c->sender_index];
 
         if (sender != NULL) {
             sender->state = FREE;
@@ -742,7 +758,7 @@ void handle_deny(int index, const char *command) {
         }
 
         c->id = 0;
-        reply = "100 OK\n";
+        reply = "107 DENY_SUCCESS\n";
     }
 
     pthread_mutex_unlock(&lock);
@@ -750,7 +766,7 @@ void handle_deny(int index, const char *command) {
     send_message(my_socket, reply);
 
     if (sender_socket != -1) {
-        send_message(sender_socket, "CANCELLED\n");
+        send_message(sender_socket, "303 INVITE_DENIED\n");
     }
 }
 
@@ -760,13 +776,15 @@ void handle_accept(int index, const char *command) {
     int id;
 
     if (sscanf(command, "ACCEPT %d", &id) != 1) {
-        send_message(my_socket, "203 SYNTAX ERROR\n");
+        send_message(my_socket, "203 SYNTAX_ERROR\n");
         return;
     }
 
     const char *reply;
+    char msg[64];
     int sender_socket = -1;
-    int cancelled[MAX_CHALLENGES];
+    int cancelled[MAX_INVITES];
+    Invite cancelled_invites[MAX_INVITES];
     int n_cancelled = 0;
 
     pthread_mutex_lock(&lock);
@@ -778,18 +796,18 @@ void handle_accept(int index, const char *command) {
         return;
     }
 
-    Challenge *c = find_challenge(id);
+    Invite *c = find_invite(id);
 
     if (c == NULL) {
-        reply = "216 UNKNOWN CHALLENGE\n";
-    } else if (c->receiver != index) {
-        reply = "223 NOT CHALLENGE RECEIVER\n";
+        reply = "216 UNKNOWN_INVITE\n";
+    } else if (c->receiver_index != index) {
+        reply = "223 NOT_INVITE_RECEIVER\n";
     } else {
-        ClientSession *sender = clients[c->sender];
+        ClientSession *sender = clients[c->sender_index];
 
         if (sender == NULL) {
             c->id = 0;
-            reply = "216 UNKNOWN CHALLENGE\n";
+            reply = "216 UNKNOWN_INVITE\n";
         } else {
             sender->state = INGAME;
             clients[index]->state = INGAME;
@@ -799,9 +817,9 @@ void handle_accept(int index, const char *command) {
             c->id = 0;
 
             // Hủy các lời mời khác gửi đến người nhận.
-            n_cancelled = cancel_challenges_to(index, cancelled);
-
-            reply = "100 OK\n";
+            n_cancelled = cancel_invites_to(index, cancelled, cancelled_invites);
+            reply = "106 ACCEPT_SUCCESS\n";
+            // thiếu cơ chế ghép trận
         }
     }
 
@@ -810,48 +828,50 @@ void handle_accept(int index, const char *command) {
     send_message(my_socket, reply);
 
     if (sender_socket != -1) {
-        send_message(sender_socket, "ACCEPTED\n");
+        send_message(sender_socket, "304 INVITE_ACCEPTED\n");
     }
 
     for (int i = 0; i < n_cancelled; i++) {
-        send_message(cancelled[i], "CANCELLED\n");
+        snprintf(msg, sizeof(msg), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
+        send_message(cancelled[i], msg);
     }
 }
 
-Challenge *find_challenge(int id) {
+Invite *find_invite(int id) {
     if (id <= 0) return NULL;  // id = 0 là ô trống, không được khớp
-    for (int i = 0; i < MAX_CHALLENGES; i++) {
-        if (challenges[i].id == id) {
-            return &challenges[i];
+    for (int i = 0; i < MAX_INVITES; i++) {
+        if (invites[i].id == id) {
+            return &invites[i];
         }
     }
     return NULL;
 }
 
-Challenge *add_challenge(int sender, int receiver) {
-    for (int i = 0; i < MAX_CHALLENGES; i++) {
-        if (challenges[i].id == 0) {
-            challenges[i].id = next_challenge_id++;
-            challenges[i].sender = sender;
-            challenges[i].receiver = receiver;
-            return &challenges[i];
+Invite *add_invite(int sender, int receiver) {
+    for (int i = 0; i < MAX_INVITES; i++) {
+        if (invites[i].id == 0) {
+            invites[i].id = next_invite_id++;
+            invites[i].sender_index = sender;
+            invites[i].receiver_index = receiver;
+            return &invites[i];
         }
     }
     return NULL;
 }
 
-// Ghi socket của những người gửi bị hủy vào sockets[], trả về số lượng.
+// Ghi socket và invite của những người gửi bị hủy vào sockets[] và cancelled_invites[], trả về số lượng.
 // Gửi thông báo cho họ SAU KHI mở khóa.
-int cancel_challenges_to(int receiver, int sockets[]) {
+int cancel_invites_to(int receiver, int sockets[], Invite cancelled_invites[]) {
     int n = 0;
-    for (int i = 0; i < MAX_CHALLENGES; i++) {
-        if (challenges[i].id != 0 && challenges[i].receiver == receiver) {
-            ClientSession *s = clients[challenges[i].sender];
+    for (int i = 0; i < MAX_INVITES; i++) {
+        if (invites[i].id != 0 && invites[i].receiver_index == receiver) {
+            ClientSession *s = clients[invites[i].sender_index];
             if (s != NULL) {
                 s->state = FREE;
-                sockets[n++] = s->client_socket;
+                sockets[n] = s->client_socket;
+                cancelled_invites[n++] = invites[i];
             }
-            challenges[i].id = 0;
+            invites[i].id = 0;
         }
     }
     return n;
