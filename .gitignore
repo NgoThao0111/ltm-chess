@@ -57,3 +57,5 @@ test_server
 server
 
 users.txt
+matches.log
+users.txt.tmp

@@ -7,6 +7,8 @@
 #include <netinet/in.h>
 #include <errno.h>
 #include <ctype.h> 
+#include <time.h>
+#include <arpa/inet.h>
 
 #define PORT 8080
 #define MAX_CLIENTS 100
@@ -17,8 +19,8 @@
 #define MAX_MOVES (BOARD_SIZE * BOARD_SIZE)
 #define MAX_MATCHES (MAX_CLIENTS / 2)
 #define MATCH_LOG_FILE "matches.log"
-#define LOG_BUFFER 8192
 #define MAX_INVITES MAX_CLIENTS  // mỗi người chỉ gửi 1 lời mời cùng 1 lúc
+#define LOG_BUFFER (MAX_MOVES * (NAME_LEN + 32) + 512)
 
 typedef enum SessionState {
     CONNECTED,
@@ -65,6 +67,8 @@ typedef struct {
     char board[BOARD_SIZE][BOARD_SIZE];
     Move moves[MAX_MOVES];
     int move_count;
+    time_t start_time;
+    char ip_addresses[2][INET_ADDRSTRLEN];
 } Match;
 
 Match matches[MAX_MATCHES];
@@ -102,6 +106,9 @@ Invite *add_invite(int sender, int receiver);      // NULL nếu hết chỗ
 int cancel_invites_to(int receiver, int sockets[], Invite cancelled_invites[]);
 Match *create_match(int sender, int receiver);
 Match *find_match(int index);
+int has_five(const Match *match, int row, int column);
+int save_scores(const Match *match, const int scores[2]);
+void finish_match(Match *match, int winner, const char *reason);
 
 // hạn chế gọi khi mutex đang khóa 
 void handle_wrong_state(int client_socket, SessionState state, SessionState current_state);
@@ -840,8 +847,7 @@ void handle_accept(int index, const char *command) {
         error = "216 UNKNOWN_INVITE\n";
     } else if (c->receiver_index != index) {
         error = "223 NOT_INVITE_RECEIVER\n";
-    } else if (clients[c->sender_index] == NULL ||
-               clients[c->sender_index]->state != INVITING) {
+    } else if (clients[c->sender_index] == NULL || clients[c->sender_index]->state != INVITING) {
         c->id = 0;
         error = "216 UNKNOWN_INVITE\n";
     }
@@ -866,8 +872,7 @@ void handle_accept(int index, const char *command) {
     int cancelled[2 * MAX_INVITES];
     Invite cancelled_invites[2 * MAX_INVITES];
     int count = cancel_invites_to(index, cancelled, cancelled_invites);
-    count += cancel_invites_to(sender, cancelled + count,
-                               cancelled_invites + count);
+    count += cancel_invites_to(sender, cancelled + count, cancelled_invites + count);
 
     clients[sender]->state = INGAME;
     clients[index]->state = INGAME;
@@ -878,14 +883,12 @@ void handle_accept(int index, const char *command) {
     char message[128];
 
     // username1 cầm X và đi trước; username2 cầm O.
-    snprintf(message, sizeof(message), "305 NEW_MATCH %d %s %s\n",
-             match->id, clients[sender]->username, clients[index]->username);
+    snprintf(message, sizeof(message), "305 NEW_MATCH %d %s %s\n", match->id, clients[sender]->username, clients[index]->username);
     send_message(clients[sender]->client_socket, message);
     send_message(my_socket, message);
 
     for (int i = 0; i < count; i++) {
-        snprintf(message, sizeof(message), "302 INVITE_CANCELLED %d\n",
-                 cancelled_invites[i].id);
+        snprintf(message, sizeof(message), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
         send_message(cancelled[i], message);
     }
 
@@ -934,26 +937,39 @@ int cancel_invites_to(int receiver, int sockets[], Invite cancelled_invites[]) {
 
 Match *create_match(int sender, int receiver) {
     for (int i = 0; i < MAX_MATCHES; i++) {
-        if (!matches[i].active) {
-            Match *match = &matches[i];
+        if (matches[i].active) continue;
 
-            memset(match, 0, sizeof(*match));
-            match->active = 1;
-            match->id = next_match_id++;
-            match->players[0] = sender;
-            match->players[1] = receiver;
+        Match *match = &matches[i];
+        memset(match, 0, sizeof(*match));
 
-            return match;
+        match->players[0] = sender;
+        match->players[1] = receiver;
+
+        for (int p = 0; p < 2; p++) {
+            struct sockaddr_in address;
+            socklen_t length = sizeof(address);
+            int socket = clients[match->players[p]]->client_socket;
+
+            if (getpeername(socket, (struct sockaddr *)&address, &length) == -1 || inet_ntop(AF_INET, &address.sin_addr, match->ip_addresses[p], INET_ADDRSTRLEN) == NULL) {
+                return NULL;
+            }
         }
+
+        match->start_time = time(NULL);
+        if (match->start_time == (time_t)-1) return NULL;
+
+        match->id = next_match_id++;
+        match->active = 1;
+
+        return match;
     }
+
     return NULL;
 }
 
 Match *find_match(int index) {
     for (int i = 0; i < MAX_MATCHES; i++) {
-        if (matches[i].active &&
-            (matches[i].players[0] == index ||
-             matches[i].players[1] == index)) {
+        if (matches[i].active && (matches[i].players[0] == index || matches[i].players[1] == index)) {
             return &matches[i];
         }
     }
@@ -964,9 +980,7 @@ Match *find_match(int index) {
 int is_command(const char *command, const char *name) {
     size_t length = strlen(name);
 
-    return strncmp(command, name, length) == 0 &&
-           (command[length] == '\0' ||
-            isspace((unsigned char)command[length]));
+    return strncmp(command, name, length) == 0 && (command[length] == '\0' || isspace((unsigned char)command[length]));
 }
 
 // Nhận đúng hai số nguyên, có khoảng trắng ngăn cách
@@ -1032,8 +1046,7 @@ void handle_move(int index, const char *command) {
     int player = match->turn;
 
     match->board[row][column] = player == 0 ? 'X' : 'O';
-    match->moves[match->move_count++] =
-        (Move){(int)row, (int)column};
+    match->moves[match->move_count++] = (Move){(int)row, (int)column};
 
     send_message(my_socket, "109 MOVE_SUCCESS\n");
 
@@ -1043,7 +1056,193 @@ void handle_move(int index, const char *command) {
     int opponent = match->players[1 - player];
     send_message(clients[opponent]->client_socket, message);
 
-    match->turn = 1 - player;
+    if (has_five(match, (int)row, (int)column)) {
+        finish_match(match, player, "FIVE");
+    }
+    else if (match->move_count == MAX_MOVES) {
+        finish_match(match, -1, "DRAW");
+    }
+    else {
+        match->turn = 1 - player;
+    }
 
     pthread_mutex_unlock(&lock);
+}
+
+int has_five(const Match *match, int row, int column) {
+    const int directions[4][2] = { {0, 1}, {1, 0}, {1, 1}, {1, -1} };
+    char symbol = match->board[row][column];
+
+    for (int d = 0; d < 4; d++) {
+        int count = 1;
+
+        for (int sign = -1; sign <= 1; sign += 2) {
+            int r = row + sign * directions[d][0];
+            int c = column + sign * directions[d][1];
+
+            while (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE && match->board[r][c] == symbol) {
+                count++;
+                r += sign * directions[d][0];
+                c += sign * directions[d][1];
+            }
+        }
+
+        if (count >= 5) return 1;
+    }
+
+    return 0;
+}
+
+// Ghi điểm của cả hai người vào file tạm rồi đổi tên.
+// Chỉ gọi khi đang giữ lock để tránh ghi đè giữa các trận.
+int save_scores(const Match *match, const int scores[2]) {
+    FILE *input = fopen(USER_FILE, "r");
+    if (input == NULL) return -1;
+
+    FILE *output = fopen(USER_FILE ".tmp", "w");
+    if (output == NULL) {
+        fclose(input);
+        return -1;
+    }
+
+    int found[2] = {0, 0};
+    int failed = 0;
+    int fields;
+    Account account;
+
+    while ((fields = fscanf(input, "%31s %31s %d", account.username, account.password, &account.score)) == 3) {
+        for (int i = 0; i < 2; i++) {
+            if (strcmp(account.username, clients[match->players[i]]->username) == 0) {
+                account.score = scores[i];
+                found[i] = 1;
+            }
+        }
+
+        if (fprintf(output, "%s %s %d\n", account.username, account.password, account.score) < 0) {
+            failed = 1;
+            break;
+        }
+    }
+
+    if (fields != EOF || ferror(input) || !found[0] || !found[1]) {
+        failed = 1;
+    }
+
+    if (fclose(input) != 0) failed = 1;
+    if (fclose(output) != 0) failed = 1;
+
+    if (failed || rename(USER_FILE ".tmp", USER_FILE) != 0) {
+        remove(USER_FILE ".tmp");
+        return -1;
+    }
+
+    return 0;
+}
+
+void format_time(time_t value, char *buffer, size_t size) {
+    struct tm local_time;
+
+    if (localtime_r(&value, &local_time) == NULL || strftime(buffer, size, "%Y/%m/%d %I:%M:%S%p", &local_time) == 0) {
+        snprintf(buffer, size, "-");
+    }
+}
+
+// winner là vị trí 0/1 trong players[], -1 là hòa.
+// Phải gọi khi đang giữ lock.
+void finish_match(Match *match, int winner, const char *reason) {
+    if (!match->active) return;
+
+    ClientSession *players[2] = {
+        clients[match->players[0]],
+        clients[match->players[1]]
+    };
+
+    int scores[2] = {
+        players[0]->score,
+        players[1]->score
+    };
+
+    if (winner != -1) {
+        scores[winner] += 3;
+        scores[1 - winner] -= 3;
+    }
+
+    int score_error = save_scores(match, scores) != 0;
+
+    if (!score_error) {
+        players[0]->score = scores[0];
+        players[1]->score = scores[1];
+    } else {
+        fprintf(stderr, "Cannot save scores for match %d\n", match->id);
+    }
+
+    time_t end_time = time(NULL);
+    if (end_time == (time_t)-1) {
+        end_time = match->start_time;
+    }
+    char start_text[32];
+    char end_text[32];
+
+    format_time(match->start_time, start_text, sizeof(start_text));
+    format_time(end_time, end_text, sizeof(end_text));
+
+    const char *winner_name =
+        winner == -1 ? "-" : players[winner]->username;
+
+    char log[LOG_BUFFER];
+    int length = snprintf(
+        log, sizeof(log),
+        "308 MATCH_END \"%s\" \"%s\" %d %s %s\n"
+        "%s %s %d\n"
+        "%s %s %d\n",
+        start_text,
+        end_text,
+        match->move_count,
+        winner_name,
+        reason,
+        players[0]->username,
+        match->ip_addresses[0],
+        players[0]->score,
+        players[1]->username,
+        match->ip_addresses[1],
+        players[1]->score
+    );
+
+    for (int i = 0; i < match->move_count; i++) {
+        length += snprintf(
+            log + length,
+            sizeof(log) - (size_t)length,
+            "%d %s %d %d\n",
+            i + 1,
+            players[i % 2]->username,
+            match->moves[i].row,
+            match->moves[i].column
+        );
+    }
+
+    int log_error = 0;
+    FILE *file = fopen(MATCH_LOG_FILE, "a");
+
+    if (file == NULL) {
+        log_error = 1;
+    } else {
+        if (fputs(log, file) == EOF) log_error = 1;
+        if (fclose(file) != 0) log_error = 1;
+    }
+
+    if (log_error) {
+        fprintf(stderr, "Cannot save log for match %d\n", match->id);
+    }
+
+    for (int i = 0; i < 2; i++) {
+        if (score_error || log_error) {
+            send_message(players[i]->client_socket, "999 UNKNOWN_ERROR\n");
+        }
+
+        send_message(players[i]->client_socket, log);
+    }
+
+    players[0]->state = FREE;
+    players[1]->state = FREE;
+    match->active = 0;
 }
