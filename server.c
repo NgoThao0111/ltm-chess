@@ -78,7 +78,7 @@ ClientSession* clients[MAX_CLIENTS];
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 void *handle_client(void *arg);
-void handle_command(int index, const char *command);
+int handle_command(int index, const char *command);
 
 void handle_register(int index, const char *command);
 void handle_login(int index, const char *command);
@@ -90,10 +90,12 @@ void handle_deny(int index, const char *command);
 void handle_cancel(int index);
 void handle_move(int index, const char *command);
 void handle_surrender(int index, const char *command);
+int handle_quit(int index, const char *command);
 
 int valid_username(const char *name); // kiểm tra username có hợp lệ không
 int valid_password(const char *password); // kiểm tra password có hợp lệ không
 int is_command(const char *command, const char *name);
+void disconnect_client(int index);
 
 // phải gọi khi mutex đang khóa
 
@@ -307,62 +309,41 @@ int main() {
     return 1;
 }
 
-void* handle_client(void *arg) {
-    ClientSession *session = (ClientSession *) arg;
+void *handle_client(void *arg) {
+    ClientSession *session = (ClientSession *)arg;
     char command[BUFFER];
-    while(1) {
-        int result = read_message(session->client_socket, command, sizeof(command));
-        if(result == READ_OK) {
+
+    while (1) {
+        int result = read_message( session->client_socket, command, sizeof(command));
+
+        if (result == READ_OK) {
             printf("Client %d sent: %s\n", session->client_socket, command);
             fflush(stdout);
-            handle_command(session->array_index, command);
-        }
-        else if(result == READ_TOO_LONG) {
-            if(send_message(session->client_socket, "227 MESSAGE_TOO_LONG\n") == -1) break;
-        }
-        else if(result == READ_INVALID_MESSAGE) {
-            if(send_message(session->client_socket, "203 SYNTAX_ERROR \\0\n") == -1) break;
-        }
-        // Nghĩa là nếu result là READ_ERROR hay READ_DISCONNECTED thì sẽ dừng client luôn
-        else break;
-    }
-    Invite cancelled_invites[MAX_INVITES];
-    int cancelled[MAX_INVITES];
-    char reply[64];
 
-    pthread_mutex_lock(&lock);
-
-    // Hủy các lời mời gửi đến người vừa thoát.
-    int n_cancelled = cancel_invites_to(session->array_index, cancelled, cancelled_invites);
-    cancelled_invites[n_cancelled].id = -1;
-    // Xóa lời mời do người vừa thoát gửi đi.
-    for (int i = 0; i < MAX_INVITES; i++) {
-        if (invites[i].id != 0 && invites[i].sender_index == session->array_index) {
-            cancelled_invites[n_cancelled] = invites[i];
-            cancelled[n_cancelled] = clients[invites[i].receiver_index]->client_socket;
-            invites[i].id = 0;
-            break; // vì mỗi người chỉ được phép gửi 1 lời mời cùng 1 lúc
+            if (!handle_command(session->array_index, command)) {
+                break;
+            }
+        } 
+        else if (result == READ_TOO_LONG) {
+            if (send_message(session->client_socket,"227 MESSAGE_TOO_LONG\n" ) == SEND_ERROR) {
+                break;
+            }
+        } 
+        else if (result == READ_INVALID_MESSAGE) {
+            if (send_message( session->client_socket, "203 SYNTAX_ERROR\n") == SEND_ERROR) {
+                break;
+            }
+        } 
+        else {
+            break;
         }
     }
-    clients[session->array_index] = NULL;
 
-    pthread_mutex_unlock(&lock);
-
-    for (int i = 0; i < n_cancelled; i++) {
-        snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
-        send_message(cancelled[i], reply);
-    }
-    if(cancelled_invites[n_cancelled].id != -1) {
-        snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[n_cancelled].id);
-        send_message(cancelled[n_cancelled], reply);
-    }
-
-    close(session->client_socket);
-    free(session);
+    disconnect_client(session->array_index);
     return NULL;
 }
 
-void handle_command(int index, const char *command) {
+int handle_command(int index, const char *command) {
     if (strncmp(command, "REGISTER ", 9) == 0) {
         handle_register(index, command);
     }
@@ -393,9 +374,13 @@ void handle_command(int index, const char *command) {
     else if (is_command(command, "SURRENDER")) {
         handle_surrender(index, command);
     }
+    else if (is_command(command, "QUIT")) {
+        return handle_quit(index, command);
+    }
     else {
         send_message(clients[index]->client_socket, "204 UNKNOWN_COMMAND\n");
     }
+    return 1;
 }
 
 void handle_wrong_state(int client_socket, SessionState state, SessionState current_state) {
@@ -1284,4 +1269,73 @@ void handle_surrender(int index, const char *command) {
     finish_match(match, 1 - loser, "SURRENDER");
 
     pthread_mutex_unlock(&lock);
+}
+
+void disconnect_client(int index) {
+    pthread_mutex_lock(&lock);
+
+    ClientSession *session = clients[index];
+    Match *match = find_match(index);
+
+    if (match != NULL) {
+        int loser = match->players[0] == index ? 0 : 1;
+        finish_match(match, 1 - loser, "DISCONNECT");
+    }
+
+    // Hủy cả lời mời gửi đi và lời mời nhận được.
+    for (int i = 0; i < MAX_INVITES; i++) {
+        Invite *invite = &invites[i];
+
+        if (invite->id == 0 || (invite->sender_index != index && invite->receiver_index != index)) {
+            continue;
+        }
+
+        int other = invite->sender_index == index ? invite->receiver_index : invite->sender_index;
+
+        if (clients[other] != NULL) {
+            if (invite->receiver_index == index && clients[other]->state == INVITING) {
+                clients[other]->state = FREE;
+            }
+
+            char message[64];
+            snprintf(message, sizeof(message), "302 INVITE_CANCELLED %d\n", invite->id);
+
+            send_message(clients[other]->client_socket, message);
+        }
+
+        invite->id = 0;
+    }
+
+    // Kết thúc gửi và bỏ phần dữ liệu client đã gửi sẵn.
+    shutdown(session->client_socket, SHUT_WR);
+
+    char ignored[BUFFER];
+    for (int i = 0; i < 16; i++) {
+        if (recv(session->client_socket, ignored, sizeof(ignored), MSG_DONTWAIT) <= 0) {
+            break;
+        }
+    }
+
+    close(session->client_socket);
+    clients[index] = NULL;
+
+    pthread_mutex_unlock(&lock);
+
+    free(session);
+}
+
+// Cùng quy ước với handle_command: 1 tiếp tục đọc, 0 thoát.
+int handle_quit(int index, const char *command) {
+    int socket = clients[index]->client_socket;
+
+    const char *p = command + strlen("QUIT");
+    while (isspace((unsigned char)*p)) p++;
+
+    if (*p != '\0') {
+        send_message(socket, "203 SYNTAX_ERROR\n");
+        return 1;
+    }
+
+    send_message(socket, "111 QUIT_SUCCESS\n");
+    return 0;
 }
