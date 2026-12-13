@@ -94,6 +94,7 @@ void handle_surrender(int index, const char *command);
 int valid_username(const char *name); // kiểm tra username có hợp lệ không
 int valid_password(const char *password); // kiểm tra password có hợp lệ không
 int is_command(const char *command, const char *name);
+void disconnect_client(int index);
 
 // phải gọi khi mutex đang khóa
 
@@ -326,40 +327,8 @@ void* handle_client(void *arg) {
         // Nghĩa là nếu result là READ_ERROR hay READ_DISCONNECTED thì sẽ dừng client luôn
         else break;
     }
-    Invite cancelled_invites[MAX_INVITES];
-    int cancelled[MAX_INVITES];
-    char reply[64];
-
-    pthread_mutex_lock(&lock);
-
-    // Hủy các lời mời gửi đến người vừa thoát.
-    int n_cancelled = cancel_invites_to(session->array_index, cancelled, cancelled_invites);
-    cancelled_invites[n_cancelled].id = -1;
-    // Xóa lời mời do người vừa thoát gửi đi.
-    for (int i = 0; i < MAX_INVITES; i++) {
-        if (invites[i].id != 0 && invites[i].sender_index == session->array_index) {
-            cancelled_invites[n_cancelled] = invites[i];
-            cancelled[n_cancelled] = clients[invites[i].receiver_index]->client_socket;
-            invites[i].id = 0;
-            break; // vì mỗi người chỉ được phép gửi 1 lời mời cùng 1 lúc
-        }
-    }
-    clients[session->array_index] = NULL;
-
-    pthread_mutex_unlock(&lock);
-
-    for (int i = 0; i < n_cancelled; i++) {
-        snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
-        send_message(cancelled[i], reply);
-    }
-    if(cancelled_invites[n_cancelled].id != -1) {
-        snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[n_cancelled].id);
-        send_message(cancelled[n_cancelled], reply);
-    }
-
-    close(session->client_socket);
-    free(session);
-    return NULL;
+        disconnect_client(session->array_index);
+        return NULL;
 }
 
 void handle_command(int index, const char *command) {
@@ -1284,4 +1253,57 @@ void handle_surrender(int index, const char *command) {
     finish_match(match, 1 - loser, "SURRENDER");
 
     pthread_mutex_unlock(&lock);
+}
+
+void disconnect_client(int index) {
+    pthread_mutex_lock(&lock);
+
+    ClientSession *session = clients[index];
+    Match *match = find_match(index);
+
+    if (match != NULL) {
+        int loser = match->players[0] == index ? 0 : 1;
+        finish_match(match, 1 - loser, "DISCONNECT");
+    }
+
+    // Hủy cả lời mời gửi đi và lời mời nhận được.
+    for (int i = 0; i < MAX_INVITES; i++) {
+        Invite *invite = &invites[i];
+
+        if (invite->id == 0 || (invite->sender_index != index && invite->receiver_index != index)) {
+            continue;
+        }
+
+        int other = invite->sender_index == index ? invite->receiver_index : invite->sender_index;
+
+        if (clients[other] != NULL) {
+            if (invite->receiver_index == index && clients[other]->state == INVITING) {
+                clients[other]->state = FREE;
+            }
+
+            char message[64];
+            snprintf(message, sizeof(message), "302 INVITE_CANCELLED %d\n", invite->id);
+
+            send_message(clients[other]->client_socket, message);
+        }
+
+        invite->id = 0;
+    }
+
+    // Kết thúc gửi và bỏ phần dữ liệu client đã gửi sẵn.
+    shutdown(session->client_socket, SHUT_WR);
+
+    char ignored[BUFFER];
+    for (int i = 0; i < 16; i++) {
+        if (recv(session->client_socket, ignored, sizeof(ignored), MSG_DONTWAIT) <= 0) {
+            break;
+        }
+    }
+
+    close(session->client_socket);
+    clients[index] = NULL;
+
+    pthread_mutex_unlock(&lock);
+
+    free(session);
 }
