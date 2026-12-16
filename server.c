@@ -785,9 +785,9 @@ void handle_deny(int index, const char *command) {
     Invite *c = find_invite(id);
 
     if (c == NULL) {
-        reply = "216 UNKNOWN_CHALLENGE\n";
+        reply = "216 UNKNOWN_INVITE\n";
     } else if (c->receiver_index != index) {
-        reply = "223 NOT_CHALLENGE_RECEIVER\n";
+        reply = "223 NOT_INVITE_RECEIVER\n";
     } else {
         ClientSession *sender = clients[c->sender_index];
 
