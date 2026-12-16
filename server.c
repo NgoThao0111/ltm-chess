@@ -9,6 +9,7 @@
 #include <ctype.h> 
 #include <time.h>
 #include <arpa/inet.h>
+#include <limits.h>
 
 #define PORT 8080
 #define MAX_CLIENTS 100
@@ -344,42 +345,80 @@ void *handle_client(void *arg) {
 }
 
 int handle_command(int index, const char *command) {
-    if (strncmp(command, "REGISTER ", 9) == 0) {
+    int socket = clients[index]->client_socket;
+    int expected_arguments;
+
+    // Xác định lệnh và số tham số cần có.
+    if (is_command(command, "REGISTER") ||
+        is_command(command, "LOGIN") ||
+        is_command(command, "MOVE")) {
+        expected_arguments = 2;
+    } else if (is_command(command, "CHALLENGE") ||
+               is_command(command, "ACCEPT") ||
+               is_command(command, "DENY")) {
+        expected_arguments = 1;
+    } else if (is_command(command, "LOGOUT") ||
+               is_command(command, "LIST") ||
+               is_command(command, "CANCEL") ||
+               is_command(command, "SURRENDER") ||
+               is_command(command, "QUIT")) {
+        expected_arguments = 0;
+    } else {
+        send_message(socket, "204 UNKNOWN_COMMAND\n");
+        return 1;
+    }
+
+    // %*s bỏ qua tên lệnh; extra phát hiện tham số thứ ba.
+    char arg1[BUFFER], arg2[BUFFER], extra;
+    int count = sscanf(command, "%*s %1023s %1023s %c",
+                       arg1, arg2, &extra);
+
+    if (count < 0) count = 0;
+
+    if (count != expected_arguments) {
+        send_message(socket, "203 SYNTAX_ERROR\n");
+        return 1;
+    }
+
+    // ID phải là số nguyên đầy đủ, không nhận kiểu "1abc".
+    if (is_command(command, "ACCEPT") ||
+        is_command(command, "DENY")) {
+        char *end;
+        errno = 0;
+        long id = strtol(arg1, &end, 10);
+
+        if (arg1 == end || *end != '\0' || errno == ERANGE ||
+            id < INT_MIN || id > INT_MAX) {
+            send_message(socket, "203 SYNTAX_ERROR\n");
+            return 1;
+        }
+    }
+
+    // Cú pháp hợp lệ mới gọi hàm xử lý.
+    if (is_command(command, "REGISTER")) {
         handle_register(index, command);
-    }
-    else if(strncmp(command, "LOGIN ", 6) == 0) {
+    } else if (is_command(command, "LOGIN")) {
         handle_login(index, command);
-    }
-    else if(strcmp(command, "LOGOUT") == 0) {
+    } else if (is_command(command, "LOGOUT")) {
         handle_logout(index);
-    }
-    else if(strcmp(command, "LIST") == 0) {
+    } else if (is_command(command, "LIST")) {
         handle_list(index);
-    }
-    else if (strncmp(command, "CHALLENGE ", 10) == 0) {
+    } else if (is_command(command, "CHALLENGE")) {
         handle_challenge(index, command);
-    }
-    else if (strcmp(command, "CANCEL") == 0) {
+    } else if (is_command(command, "CANCEL")) {
         handle_cancel(index);
-    }
-    else if (strncmp(command, "DENY ", 5) == 0) {
+    } else if (is_command(command, "DENY")) {
         handle_deny(index, command);
-    }
-    else if (strncmp(command, "ACCEPT ", 7) == 0) {
+    } else if (is_command(command, "ACCEPT")) {
         handle_accept(index, command);
-    }
-    else if (is_command(command, "MOVE")) {
+    } else if (is_command(command, "MOVE")) {
         handle_move(index, command);
-    }
-    else if (is_command(command, "SURRENDER")) {
+    } else if (is_command(command, "SURRENDER")) {
         handle_surrender(index, command);
-    }
-    else if (is_command(command, "QUIT")) {
+    } else if (is_command(command, "QUIT")) {
         return handle_quit(index, command);
     }
-    else {
-        send_message(clients[index]->client_socket, "204 UNKNOWN_COMMAND\n");
-    }
+
     return 1;
 }
 
@@ -785,9 +824,9 @@ void handle_deny(int index, const char *command) {
     Invite *c = find_invite(id);
 
     if (c == NULL) {
-        reply = "216 UNKNOWN_CHALLENGE\n";
+        reply = "216 UNKNOWN_INVITE\n";
     } else if (c->receiver_index != index) {
-        reply = "223 NOT_CHALLENGE_RECEIVER\n";
+        reply = "223 NOT_INVITE_RECEIVER\n";
     } else {
         ClientSession *sender = clients[c->sender_index];
 
