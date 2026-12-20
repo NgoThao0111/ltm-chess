@@ -129,6 +129,8 @@ int send_message(int client_socket, const char *message) {
 
     // MSG_NOSIGNAL: nếu client đã ngắt kết nối, hàm send sẽ không gửi tín hiệu SIGPIPE tới server
     // Bình thường khi hàm send gặp lỗi, hệ điều hành có thể phát tín hiệu SIGPIPE -> có thể khiến toàn bộ tiến trình server bị kết thúc, không chỉ client
+    // MSG_DONTWAIT: nếu gửi cho client có bộ đệm gửi đã đầy, hàm send sẽ ngay lập tức trả về lỗi EAGAIN thay vì block thread
+    // Từ đó send_message nhận tín hiệu lỗi và shutdown client đó và thread lại tiếp tục chạy
     while (total_sent < length) {
         ssize_t sent = send(
             client_socket,

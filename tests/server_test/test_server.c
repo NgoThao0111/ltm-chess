@@ -1,9 +1,9 @@
 // Unit test cho server.c
 // Biên dịch:
-//   gcc -Wall -g -fsanitize=address,undefined tests/test_server.c -o tests/run_server_tests -pthread
+//   gcc -Wall -g -fsanitize=address,undefined tests/server_test/test_server.c -o tests/server_test/run_server_tests -pthread
 // Đo coverage:
-//   gcc -Wall -g -O0 --coverage tests/test_server.c -o tests/run_server_tests -pthread
-//   ./tests/run_server_tests && gcov -o . tests/run_server_tests-test_server.gcda
+//   gcc -Wall -g -O0 --coverage tests/server_test/test_server.c -o tests/server_test/run_server_tests -pthread
+//   ./tests/server_test/run_server_tests && gcov -o . tests/server_test/run_server_tests-test_server.gcda
 
 // Chặn mọi lời gọi send() bên trong server.c để có thể chen một sự kiện
 // (ví dụ: client khác ngắt kết nối) vào đúng thời điểm server sắp gửi.
@@ -12,7 +12,7 @@
 static ssize_t hooked_send(int fd, const void *buf, size_t len, int flags);
 #define send(fd, buf, len, flags) hooked_send(fd, buf, len, flags)
 #define main server_main      // đổi tên main của server
-#include "../server.c"
+#include "../../server.c"
 #undef main
 #undef send
 #include <poll.h>
