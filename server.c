@@ -127,6 +127,8 @@ int send_message(int client_socket, const char *message) {
     size_t length = strlen(message);
     size_t total_sent = 0;
 
+    // MSG_NOSIGNAL: nếu client đã ngắt kết nối, hàm send sẽ không gửi tín hiệu SIGPIPE tới server
+    // Bình thường khi hàm send gặp lỗi, hệ điều hành có thể phát tín hiệu SIGPIPE -> có thể khiến toàn bộ tiến trình server bị kết thúc, không chỉ client
     while (total_sent < length) {
         ssize_t sent = send(
             client_socket,
@@ -1170,7 +1172,7 @@ int save_scores(const Match *match, const int scores[2]) {
 void format_time(time_t value, char *buffer, size_t size) {
     struct tm local_time;
 
-    if (localtime_r(&value, &local_time) == NULL || strftime(buffer, size, "%Y/%m/%d %I:%M:%S%p", &local_time) == 0) {
+    if (localtime_r(&value, &local_time) == NULL || strftime(buffer, size, "%Y/%m/%d-%I:%M:%S%p", &local_time) == 0) {
         snprintf(buffer, size, "-");
     }
 }
@@ -1220,7 +1222,7 @@ void finish_match(Match *match, int winner, const char *reason) {
     char log[LOG_BUFFER];
     int length = snprintf(
         log, sizeof(log),
-        "308 MATCH_END \"%s\" \"%s\" %d %s %s\n"
+        "308 MATCH_END %s %s %d %s %s\n"
         "%s %s %d\n"
         "%s %s %d\n",
         start_text,

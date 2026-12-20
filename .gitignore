@@ -55,7 +55,8 @@ dkms.conf
 *.dwo
 test_server
 server
-
+test_plan.md
 users.txt
 matches.log
 users.txt.tmp
+run_server_tests

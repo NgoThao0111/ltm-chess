@@ -171,6 +171,7 @@ CHALLENGE <username>
 Trạng thái sau khi thành công: `INVITING`.
 Trạng thái của người nhận vẫn là `FREE`.
 Khi client gửi lệnh này, hủy toàn bộ lời mời có người nhận là client và thông báo lại cho người gửi của các lời mời đó
+Ưu tiên kiểm tra: Trạng thái đối phương -> Thứ hạng
 
 Điều này cho phép người nhận tiếp tục nhận lời mời từ các client khác.
 
