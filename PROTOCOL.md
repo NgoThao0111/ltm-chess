@@ -321,7 +321,7 @@ Server logout tài khoản, xóa các lời mời đang gửi đến, xử lý k
 | `302 INVITE_CANCELLED <invite_id>` | Lời thách đấu đã bị hệ thống hủy |
 | `303 INVITE_DENIED` | Lời thách đấu gửi đi đã bị đối phương từ chối |
 | `304 INVITE_ACCEPTED` | Lời thách đấu gửi đi đã được đối phương chấp nhận |
-| `305 NEW_MATCH <match_id> <username1> <username2>` | Bắt đầu trận đấu; username1 cầm X đi trước, username2 cầm O; bàn 15×15, tọa độ 0–14 |
+| `305 NEW_MATCH <match_id> <username1> <username2>` | Bắt đầu trận đấu; username1 cầm X đi trước, username2 cầm O; bàn 10×10, tọa độ 0–9 |
 | `307 OPPONENT_MOVED <row> <column>` | Đối phương đánh ở ô <row> <column>|
 | `309 SERVER_FULL` | Server không thể nhận thêm kết nối|
 
@@ -334,4 +334,6 @@ Server logout tài khoản, xóa các lời mời đang gửi đến, xử lý k
 <move_id> <username> <row> <col>
 <move_id> <username> <row> <col>
 ```
+
+Chú ý giờ tính theo UTC+7
 

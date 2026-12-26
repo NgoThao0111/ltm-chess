@@ -7,13 +7,13 @@ Xây dựng ứng dụng chơi cờ caro trực tuyến
 ```bash
 # Biên dịch
 gcc -Wall server.c -o server -pthread
-gcc -Wall client.c -o client (tạm thời bỏ qua)
+gcc -Wall client.c -o client
 
 # Terminal 1
 ./server
 
 # Terminal 2 
-nc -v 127.0.0.1 8080
+./client
 ```
 
 Server lắng nghe ở cổng **8080**. Client kết nối tới `127.0.0.1:8080`.

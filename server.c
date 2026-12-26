@@ -16,7 +16,7 @@
 #define BUFFER 1024
 #define USER_FILE "users.txt"   // file lưu tài khoản
 #define NAME_LEN 32             // độ dài tối đa của username/password
-#define BOARD_SIZE 15
+#define BOARD_SIZE 10
 #define MAX_MOVES (BOARD_SIZE * BOARD_SIZE)
 #define MAX_MATCHES (MAX_CLIENTS / 2)
 #define MATCH_LOG_FILE "matches.log"
@@ -655,12 +655,12 @@ void handle_logout(int index) {
     clients[index]->username[0] = '\0';
     clients[index]->score = -1;
 
-    pthread_mutex_unlock(&lock);
     send_message(my_socket, "103 LOGOUT_SUCCESS\n");
         for (int i = 0; i < n_cancelled; i++) {
         snprintf(reply, sizeof(reply), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
         send_message(cancelled[i], reply);
     }
+    pthread_mutex_unlock(&lock);
 
     printf("User %s logged out\n", username);
     fflush(stdout);
@@ -750,7 +750,6 @@ void handle_challenge(int index, const char *command) {
             reply = ok;
         }
     }
-    pthread_mutex_unlock(&lock);
 
     send_message(my_socket, reply);
     if (target_socket != -1) {
@@ -761,6 +760,7 @@ void handle_challenge(int index, const char *command) {
         snprintf(msg, sizeof(msg), "302 INVITE_CANCELLED %d\n", cancelled_invites[i].id);
         send_message(cancelled[i], msg);
     }
+    pthread_mutex_unlock(&lock);
 }
 
 // CANCEL <challenge_id>
@@ -794,13 +794,13 @@ void handle_cancel(int index) {
         clients[index]->state = FREE;
         reply = "108 CANCEL_SUCCESS\n";
     }
-    pthread_mutex_unlock(&lock);
 
     send_message(my_socket, reply);
     if (receiver_socket != -1 && tmp.id != 0) {
         snprintf(cancel_message, sizeof(cancel_message), "302 INVITE_CANCELLED %d\n", tmp.id);
         send_message(receiver_socket, cancel_message);
     }
+    pthread_mutex_unlock(&lock);
 }
 
 // DENY <challenge_id>
@@ -843,13 +843,13 @@ void handle_deny(int index, const char *command) {
         reply = "107 DENY_SUCCESS\n";
     }
 
-    pthread_mutex_unlock(&lock);
-
     send_message(my_socket, reply);
 
     if (sender_socket != -1) {
         send_message(sender_socket, "303 INVITE_DENIED\n");
     }
+
+    pthread_mutex_unlock(&lock);
 }
 
 // ACCEPT <invite_id>
@@ -1173,8 +1173,8 @@ int save_scores(const Match *match, const int scores[2]) {
 
 void format_time(time_t value, char *buffer, size_t size) {
     struct tm local_time;
-
-    if (localtime_r(&value, &local_time) == NULL || strftime(buffer, size, "%Y/%m/%d-%I:%M:%S%p", &local_time) == 0) {
+    value += 7 * 3600;
+    if (gmtime_r(&value, &local_time) == NULL || strftime(buffer, size, "%Y/%m/%d-%I:%M:%S%p", &local_time) == 0) {
         snprintf(buffer, size, "-");
     }
 }

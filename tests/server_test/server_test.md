@@ -84,9 +84,9 @@ Viết dạng bảng: mỗi lệnh được gửi ở cả 4 trạng thái `CONN
 | `LIST` | số dòng, điểm, hạng, trạng thái của từng người chơi |
 | `CHALLENGE`, `ACCEPT`, `DENY`, `CANCEL` | thông báo 301/302/303/304 tới đúng người, lời mời hết hạn, chấp nhận khi đối phương đã bận, hết slot trận |
 | `MOVE` | sai lượt, ô đã có quân, thắng 5 quân, hoà khi đầy bàn |
-| `SURRENDER`, `QUIT`, ngắt kết nối | đối thủ thắng, điểm và `matches.log` được cập nhật, lời mời bị huỷ |
+| `SURRENDER`, `QUIT`, ngắt kết nối | đối thủ thắng, điểm (không xuống dưới 0) và `matches.log` được cập nhật, lời mời bị huỷ |
 
-Thông báo `308 MATCH_END` được parse lại từng dòng (hàm `check_match_end`): số nước đi khớp số dòng move, IP là `127.0.0.1`, điểm in ra là điểm **sau** khi cập nhật, `move_id` bắt đầu từ 1 và luân phiên tên X/O.
+Thông báo `308 MATCH_END` được parse lại từng dòng (hàm `check_match_end`): số nước đi khớp số dòng move, IP là `127.0.0.1`, giờ bắt đầu/kết thúc theo UTC+7 và sát giờ hiện tại, điểm in ra là điểm **sau** khi cập nhật, `move_id` bắt đầu từ 1 và luân phiên tên X/O.
 
 ### 2.6. Nhóm G + H: `handle_client` trong thread
 
@@ -156,26 +156,22 @@ Chạy `tests/server_test/run_server_test.sh` và `COVERAGE=1 tests/server_test/
 
 ```text
   [stale fd] CANCEL: client mới nhận nhầm "302 INVITE_CANCELLED 1"
-FAIL .../tests/server_test/test_server.c:1202: !leaked
+FAIL .../tests/server_test/test_server.c:1240: !leaked
   [stale fd] DENY: client mới nhận nhầm "303 INVITE_DENIED"
-FAIL .../tests/server_test/test_server.c:1202: !leaked
+FAIL .../tests/server_test/test_server.c:1240: !leaked
   [stale fd] LOGOUT: client mới nhận nhầm "302 INVITE_CANCELLED 1"
-FAIL .../tests/server_test/test_server.c:1202: !leaked
+FAIL .../tests/server_test/test_server.c:1240: !leaked
   [stale fd] CHALLENGE: client mới nhận nhầm "301 NEW_INVITE 1 alice"
-FAIL .../tests/server_test/test_server.c:1202: !leaked
-886 passed, 4 failed
+FAIL .../tests/server_test/test_server.c:1240: !leaked
+1011 passed, 4 failed
 
 ================ Độ phủ server.c ================
-Lines executed:96.64% of 745
+Lines executed:96.65% of 747
 Branches executed:100.00% of 494
 Taken at least once:93.72% of 494
-Calls executed:94.59% of 259
+Calls executed:94.64% of 261
 ```
 
 **Nhận xét:**
 
-1. **886 / 890 kiểm tra PASS**, sanitizer không báo lỗi bộ nhớ hay hành vi không xác định nào.
-
-2. **4 FAIL đều thuộc Nhóm I** (mục 2.7). Đây là lỗi thật của server, không phải lỗi của test: các handler `CANCEL`, `DENY`, `LOGOUT`, `CHALLENGE` gửi thông báo cho người khác **sau khi đã mở lock**, nên có thể gửi nhầm vào socket đã được cấp lại cho client mới. Cách sửa là gửi thông báo khi còn giữ lock, hoặc kiểm tra lại session của người nhận (ví dụ so sánh một mã phiên) ngay trước khi gửi.
-
-3. **Coverage 96,6% dòng, 93,7% nhánh.** Phần chưa chạy tới chủ yếu là các nhánh lỗi hệ thống khó tạo trong test trong `server_main` (`setsockopt`, `listen`, `malloc`, `pthread_create` thất bại). Xem file `server.c.gcov` (dòng bắt đầu bằng `#####`) để biết chính xác dòng nào còn thiếu.
+**Coverage 96,7% dòng, 93,7% nhánh.** Phần chưa chạy tới chủ yếu là các nhánh lỗi hệ thống khó tạo trong test trong `server_main` (`setsockopt`, `listen`, `malloc`, `pthread_create` thất bại). Xem file `server.c.gcov` (dòng bắt đầu bằng `#####`) để biết chính xác dòng nào còn thiếu.

@@ -29,7 +29,7 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 
-#define BOARD 15
+#define BOARD 10
 #define LINE_MAX_LEN 2048
 #define SERVER_MAX_CLIENTS 100      // phải khớp với MAX_CLIENTS trong server.c
 

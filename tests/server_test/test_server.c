@@ -170,6 +170,21 @@ static void quiet_stderr(int on) {
     }
 }
 
+// "YYYY/MM/DD-hh:mm:ssAM" (giờ UTC+7) → time_t; trả -1 nếu sai định dạng.
+static time_t parse_utc7(const char *s) {
+    struct tm tm = {0};
+    char ap[3] = "";
+    int used = 0;
+    if (sscanf(s, "%4d/%2d/%2d-%2d:%2d:%2d%2[APM]%n", &tm.tm_year, &tm.tm_mon, &tm.tm_mday,
+               &tm.tm_hour, &tm.tm_min, &tm.tm_sec, ap, &used) != 7 || s[used] != '\0')
+        return -1;
+    if (tm.tm_hour < 1 || tm.tm_hour > 12 || (strcmp(ap, "AM") && strcmp(ap, "PM"))) return -1;
+    tm.tm_year -= 1900;
+    tm.tm_mon -= 1;
+    tm.tm_hour = tm.tm_hour % 12 + (ap[0] == 'P' ? 12 : 0);
+    return timegm(&tm) - 7 * 3600;
+}
+
 // Đọc trọn 1 thông báo 308 và kiểm tra từng dòng.
 // Server in thời gian dạng "YYYY/MM/DD-hh:mm:ssAM" (không có dấu cách) nên header có 7 token.
 static void check_match_end(int i, const char *winner, const char *reason,
@@ -180,6 +195,11 @@ static void check_match_end(int i, const char *winner, const char *reason,
     const char *h = recv_line(i);
     CHECK(sscanf(h, "308 MATCH_END %63s %63s %d %63s %63s",
                  d1, d2, &cnt, w, r) == 5);
+    // trận trong test vừa diễn ra → giờ bắt đầu/kết thúc phải sát giờ hiện tại theo UTC+7
+    time_t now = time(NULL), t1 = parse_utc7(d1), t2 = parse_utc7(d2);
+    CHECK(t1 != -1 && t1 <= now && now - t1 <= 60);
+    CHECK(t2 != -1 && t2 <= now && now - t2 <= 60);
+    CHECK(t1 <= t2);
     CHECK(cnt == n);
     CHECK_STR(w, winner);
     CHECK_STR(r, reason);
@@ -284,17 +304,17 @@ static void test_has_five(void) {
     CHECK(has_five(&m, 9, 9) == 1);
     // chéo '/' sát mép phải trên
     memset(&m, 0, sizeof m);
-    for (int k = 0; k < 5; k++) m.board[k][14 - k] = 'X';
-    CHECK(has_five(&m, 0, 14) == 1);
-    CHECK(has_five(&m, 2, 12) == 1);
+    for (int k = 0; k < 5; k++) m.board[k][9 - k] = 'X';
+    CHECK(has_five(&m, 0, 9) == 1);
+    CHECK(has_five(&m, 2, 7) == 1);
     // 6 quân, sát mép dưới
     memset(&m, 0, sizeof m);
-    for (int c = 9; c <= 14; c++) m.board[14][c] = 'O';
-    CHECK(has_five(&m, 14, 14) == 1);
+    for (int c = 4; c <= 9; c++) m.board[9][c] = 'O';
+    CHECK(has_five(&m, 9, 9) == 1);
     // 4 quân chéo '/'
     memset(&m, 0, sizeof m);
-    for (int k = 0; k < 4; k++) m.board[10 - k][k] = 'X';
-    CHECK(has_five(&m, 10, 0) == 0);
+    for (int k = 0; k < 4; k++) m.board[9 - k][k] = 'X';
+    CHECK(has_five(&m, 9, 0) == 0);
 }
 
 static void test_get_rank(void) {
@@ -390,14 +410,14 @@ static void test_save_scores(void) {
     strcpy(clients[j]->username, "c");
     memset(&m, 0, sizeof m);
     m.players[0] = i; m.players[1] = j;
-    int scores[2] = { 10, -5 };
+    int scores[2] = { 10, 0 };
     CHECK(save_scores(&m, scores) == 0);
-    CHECK_STR(read_file(USER_FILE), "a p 10\nb p 2\nc p -5\n");
+    CHECK_STR(read_file(USER_FILE), "a p 10\nb p 2\nc p 0\n");
 
     // thiếu user → -1, file gốc giữ nguyên
     strcpy(clients[j]->username, "zz");
     CHECK(save_scores(&m, scores) == -1);
-    CHECK_STR(read_file(USER_FILE), "a p 10\nb p 2\nc p -5\n");
+    CHECK_STR(read_file(USER_FILE), "a p 10\nb p 2\nc p 0\n");
     CHECK(access(USER_FILE ".tmp", F_OK) != 0);
 
     // dòng hỏng
@@ -848,9 +868,9 @@ static void test_move_and_win(void) {
     CHECK_STR(recv_line(a), "109 MOVE_SUCCESS\n");
     CHECK_STR(recv_line(b), "307 OPPONENT_MOVED 7 7\n");
     cmd(a, "MOVE 7 8");  CHECK_STR(recv_line(a), "220 NOT_IN_TURN\n");
-    cmd(b, "MOVE 15 0"); CHECK_STR(recv_line(b), "221 INVALID_MOVE\n");
+    cmd(b, "MOVE 10 0"); CHECK_STR(recv_line(b), "221 INVALID_MOVE\n");
     cmd(b, "MOVE -1 3"); CHECK_STR(recv_line(b), "221 INVALID_MOVE\n");
-    cmd(b, "MOVE 3 15"); CHECK_STR(recv_line(b), "221 INVALID_MOVE\n");
+    cmd(b, "MOVE 3 10"); CHECK_STR(recv_line(b), "221 INVALID_MOVE\n");
     cmd(b, "MOVE 3 -1"); CHECK_STR(recv_line(b), "221 INVALID_MOVE\n");
     cmd(b, "MOVE 7 7");  CHECK_STR(recv_line(b), "221 INVALID_MOVE\n");
     cmd(b, "MOVE 0 0");
@@ -858,7 +878,7 @@ static void test_move_and_win(void) {
     CHECK_STR(recv_line(a), "307 OPPONENT_MOVED 0 0\n");
     CHECK(no_more_message(a) && no_more_message(b));
 
-    const Move mv[9] = { {7,7},{0,0},{7,8},{0,1},{7,9},{0,2},{7,10},{0,3},{7,11} };
+    const Move mv[9] = { {7,7},{0,0},{7,8},{0,1},{7,9},{0,2},{7,6},{0,3},{7,5} };
     char c[32];
     for (int k = 2; k < 8; k++) {
         int p = k % 2 ? b : a;
@@ -867,20 +887,20 @@ static void test_move_and_win(void) {
         CHECK_STR(recv_line(p), "109 MOVE_SUCCESS\n");
         drain(a); drain(b);
     }
-    cmd(a, "MOVE 7 11");
+    cmd(a, "MOVE 7 5");
     CHECK_STR(recv_line(a), "109 MOVE_SUCCESS\n");
-    CHECK_STR(recv_line(b), "307 OPPONENT_MOVED 7 11\n");
-    check_match_end(a, "alice", "FIVE", "alice", 3, "bob", -3, mv, 9);
-    check_match_end(b, "alice", "FIVE", "alice", 3, "bob", -3, mv, 9);
+    CHECK_STR(recv_line(b), "307 OPPONENT_MOVED 7 5\n");
+    check_match_end(a, "alice", "FIVE", "alice", 3, "bob", 0, mv, 9);
+    check_match_end(b, "alice", "FIVE", "alice", 3, "bob", 0, mv, 9);
     CHECK(no_more_message(a) && no_more_message(b));
     CHECK(clients[a]->state == FREE && clients[b]->state == FREE);
-    CHECK(clients[a]->score == 3 && clients[b]->score == -3);
+    CHECK(clients[a]->score == 3 && clients[b]->score == 0);
     CHECK(find_match(a) == NULL);
-    CHECK_STR(read_file(USER_FILE), "alice 1 3\nbob 1 -3\ncarol 1 5\n");
+    CHECK_STR(read_file(USER_FILE), "alice 1 3\nbob 1 0\ncarol 1 5\n");
     const char *log = read_file(MATCH_LOG_FILE);
     CHECK(count_prefix_lines(log, "308 MATCH_END") == 1);
     CHECK(count_prefix_lines(log, "alice 127.0.0.1 3") == 1);
-    CHECK(count_prefix_lines(log, "9 alice 7 11") == 1);
+    CHECK(count_prefix_lines(log, "9 alice 7 5") == 1);
     // trận đã kết thúc
     cmd(b, "MOVE 1 1");  CHECK_STR(recv_line(b), "219 NOT_INGAME\n");
 }
@@ -899,14 +919,14 @@ static void test_move_draw(void) {
         for (int c = 0; c < BOARD_SIZE; c++)
             any_five |= has_five(m, r, c);
     CHECK(any_five == 0);                              // mẫu bàn cờ không có chuỗi 5
-    m->board[14][14] = '\0';
+    m->board[9][9] = '\0';
     for (int k = 0; k < MAX_MOVES - 1; k++)
         m->moves[k] = (Move){ k / BOARD_SIZE, k % BOARD_SIZE };
     m->move_count = MAX_MOVES - 1;
     m->turn = 1;
-    cmd(b, "MOVE 14 14");
+    cmd(b, "MOVE 9 9");
     CHECK_STR(recv_line(b), "109 MOVE_SUCCESS\n");
-    CHECK_STR(recv_line(a), "307 OPPONENT_MOVED 14 14\n");
+    CHECK_STR(recv_line(a), "307 OPPONENT_MOVED 9 9\n");
     check_match_end(a, "-", "DRAW", "alice", 0, "bob", 0, m->moves, MAX_MOVES);
     check_match_end(b, "-", "DRAW", "alice", 0, "bob", 0, m->moves, MAX_MOVES);
     CHECK(clients[a]->state == FREE && clients[b]->state == FREE);
@@ -920,17 +940,35 @@ static void test_surrender(void) {
     cmd(b, "SURRENDER");
     CHECK_STR(recv_line(b), "110 SURRENDER_SUCCESS\n");
     const Move mv[1] = { {1,1} };
-    check_match_end(b, "alice", "SURRENDER", "alice", 3, "bob", -3, mv, 1);
-    check_match_end(a, "alice", "SURRENDER", "alice", 3, "bob", -3, mv, 1);
+    check_match_end(b, "alice", "SURRENDER", "alice", 3, "bob", 0, mv, 1);
+    check_match_end(a, "alice", "SURRENDER", "alice", 3, "bob", 0, mv, 1);
     CHECK(clients[a]->state == FREE && clients[b]->state == FREE);
-    CHECK_STR(read_file(USER_FILE), "alice 1 3\nbob 1 -3\n");
+    CHECK_STR(read_file(USER_FILE), "alice 1 3\nbob 1 0\n");
 
     // người cầm X đầu hàng
     cmd(a, "CHALLENGE bob"); cmd(b, "ACCEPT 2"); drain(a); drain(b);
     cmd(a, "SURRENDER");
     CHECK_STR(recv_line(a), "110 SURRENDER_SUCCESS\n");
-    check_match_end(a, "bob", "SURRENDER", "alice", 0, "bob", 0, mv, 0);
+    check_match_end(a, "bob", "SURRENDER", "alice", 0, "bob", 3, mv, 0);
     drain(b);
+}
+
+// Người thua bị trừ 3 điểm nhưng điểm không bao giờ xuống dưới 0
+static void test_score_floor(void) {
+    static const struct { int before, after; } t[] = { {0, 0}, {2, 0}, {3, 0}, {4, 1} };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        int a, b;
+        char users[64], exp[64];
+        snprintf(users, sizeof users, "alice 1 1\nbob 1 %d\n", t[k].before);
+        make_match(users, &a, &b);
+        cmd(b, "SURRENDER");
+        CHECK_STR(recv_line(b), "110 SURRENDER_SUCCESS\n");
+        check_match_end(b, "alice", "SURRENDER", "alice", 4, "bob", t[k].after, NULL, 0);
+        check_match_end(a, "alice", "SURRENDER", "alice", 4, "bob", t[k].after, NULL, 0);
+        CHECK(clients[a]->score == 4 && clients[b]->score == t[k].after);
+        snprintf(exp, sizeof exp, "alice 1 4\nbob 1 %d\n", t[k].after);
+        CHECK_STR(read_file(USER_FILE), exp);
+    }
 }
 
 static void test_ingame_without_match(void) {
@@ -952,10 +990,10 @@ static void test_finish_match_errors(void) {
     rmdir(MATCH_LOG_FILE);
     CHECK_STR(recv_line(a), "110 SURRENDER_SUCCESS\n");
     CHECK_STR(recv_line(a), "999 UNKNOWN_ERROR\n");
-    check_match_end(a, "bob", "SURRENDER", "alice", -3, "bob", 3, NULL, 0);
+    check_match_end(a, "bob", "SURRENDER", "alice", 0, "bob", 3, NULL, 0);
     CHECK_STR(recv_line(b), "999 UNKNOWN_ERROR\n");
     drain(b);
-    CHECK_STR(read_file(USER_FILE), "alice 1 -3\nbob 1 3\n");   // điểm vẫn được lưu
+    CHECK_STR(read_file(USER_FILE), "alice 1 0\nbob 1 3\n");   // điểm vẫn được lưu
 
     // không lưu được điểm (bob không còn trong file) → điểm giữ nguyên
     make_match("alice 1 0\nbob 1 0\n", &a, &b);
@@ -981,9 +1019,9 @@ static void test_disconnect_client(void) {
     disconnect_client(a);
     CHECK(clients[a] == NULL);
     close(peer[a]);
-    check_match_end(b, "bob", "DISCONNECT", "alice", -3, "bob", 3, NULL, 0);
+    check_match_end(b, "bob", "DISCONNECT", "alice", 0, "bob", 3, NULL, 0);
     CHECK(clients[b]->state == FREE && no_more_message(b));
-    CHECK_STR(read_file(USER_FILE), "alice 1 -3\nbob 1 3\n");
+    CHECK_STR(read_file(USER_FILE), "alice 1 0\nbob 1 3\n");
     CHECK(is_online("alice") == 0);
 
     // người gửi lời mời ngắt kết nối → người nhận nhận 302
@@ -1096,11 +1134,11 @@ static void test_quit_cleanup(void) {
     quit_via_handle_client(a);
     closed_by_server(a);
     const Move mv[1] = { {7, 7} };
-    check_match_end(b, "bob", "DISCONNECT", "alice", -3, "bob", 3, mv, 1);
+    check_match_end(b, "bob", "DISCONNECT", "alice", 0, "bob", 3, mv, 1);
     CHECK(no_more_message(b));
     CHECK(clients[b]->state == FREE && find_match(b) == NULL);
     for (int i = 0; i < MAX_MATCHES; i++) CHECK(matches[i].active == 0);
-    CHECK_STR(read_file(USER_FILE), "alice 1 -3\nbob 1 3\ncarol 1 0\n");
+    CHECK_STR(read_file(USER_FILE), "alice 1 0\nbob 1 3\ncarol 1 0\n");
     CHECK(count_prefix_lines(read_file(MATCH_LOG_FILE), "308 MATCH_END") == 1);
     // client mới nhận lại đúng index cũ không được thừa hưởng trận / lời mời cũ
     int n = login("carol", "1");
@@ -1362,6 +1400,7 @@ int main(void) {
     test_move_and_win();
     test_move_draw();
     test_surrender();
+    test_score_floor();
     test_ingame_without_match();
     test_finish_match_errors();
     test_disconnect_client();
