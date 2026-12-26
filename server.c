@@ -1196,7 +1196,7 @@ void finish_match(Match *match, int winner, const char *reason) {
 
     if (winner != -1) {
         scores[winner] += 3;
-        scores[1 - winner] -= 3;
+        scores[1 - winner] = scores[1 - winner] - 3 > 0 ? scores[1 - winner] - 3 : 0;
     }
 
     int score_error = save_scores(match, scores) != 0;
@@ -1363,7 +1363,8 @@ void disconnect_client(int index) {
     clients[index] = NULL;
 
     pthread_mutex_unlock(&lock);
-
+    printf("Client disconnected!\n");
+    fflush(stdout);
     free(session);
 }
 
