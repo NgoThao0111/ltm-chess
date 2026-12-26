@@ -7,13 +7,13 @@ Xây dựng ứng dụng chơi cờ caro trực tuyến
 ```bash
 # Biên dịch
 gcc -Wall server.c -o server -pthread
-gcc -Wall client.c -o client (tạm thời bỏ qua)
+gcc -Wall client.c -o client
 
 # Terminal 1
 ./server
 
 # Terminal 2 
-nc -v 127.0.0.1 8080
+./client
 ```
 
 Server lắng nghe ở cổng **8080**. Client kết nối tới `127.0.0.1:8080`.
@@ -29,13 +29,13 @@ Server lắng nghe ở cổng **8080**. Client kết nối tới `127.0.0.1:8080
 | 5 | Danh sách người chơi sẵn sàng | 2 | Xong |
 | 6 | Thách đấu (chênh hạng ±10) | 2 | Xong |
 | 7 | Nhận / từ chối thách đấu | 1 | Xong |
-| 8 | Chuyển thông tin nước đi | 2 | Chưa làm |
-| 9 | Kiểm tra nước đi hợp lệ | 1 | Chưa làm |
-| 10 | Xác định kết quả thắng/thua/hoà | 1 | Chưa làm |
-| 11 | Ghi log ván đấu | 1 | Chưa làm |
-| 12 | Gửi kết quả và log cho 2 người chơi | 2 | Chưa làm |
-| 13 | Xin ngừng ván (người xin thua) | 1 | Chưa làm |
-| | **Đã xong** | **9 / 20** | |
+| 8 | Chuyển thông tin nước đi | 2 | Xong |
+| 9 | Kiểm tra nước đi hợp lệ | 1 | Xong |
+| 10 | Xác định kết quả thắng/thua/hoà | 1 | Xong |
+| 11 | Ghi log ván đấu | 1 | Xong |
+| 12 | Gửi kết quả và log cho 2 người chơi | 2 | Xong |
+| 13 | Xin ngừng ván (người xin thua) | 1 | Xong |
+| | **Đã xong** | **20 / 20** | |
 
 Tính điểm xếp hạng: thắng **+3**, hoà **0**, thua **−3**.
 

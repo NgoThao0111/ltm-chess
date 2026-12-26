@@ -55,7 +55,13 @@ dkms.conf
 *.dwo
 test_server
 server
-
+client
+test_plan.md
 users.txt
 matches.log
 users.txt.tmp
+run_server_tests
+tests/load_test/load_test
+*.gcda
+*.gcno
+*.gcov
