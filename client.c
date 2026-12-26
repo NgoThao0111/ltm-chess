@@ -301,7 +301,7 @@ void print_help(void) {
         "Waiting for a challenge response:\n"
         "  CANCEL                           Cancel the pending challenge\n"
         "In game:\n"
-        "  MOVE <row> <column>              Make a move at (row, column), coordinates 0-14\n"
+        "  MOVE <row> <column>              Make a move at (row, column)\n"
         "  SURRENDER                        Surrender the game\n"
         "Available at all times:\n"
         "  QUIT                             Exit the application\n"
@@ -352,7 +352,7 @@ void reset_board(void) {
 
 void print_board(void) {
     printf("\n   ");
-    // in các số cột từ 0 đến 14
+    // In các số cột từ 0 đến BOARD_SIZE - 1.
     for (int c = 0; c < BOARD_SIZE; c++) printf("%3d", c);
     printf("\n");
     // in các hàng và ký hiệu trên bàn cờ

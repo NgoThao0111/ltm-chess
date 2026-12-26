@@ -152,26 +152,22 @@ gcov -b -o tests/server_test tests/server_test/run_server_tests-test_server.gcda
 
 ## 4. Kết quả tham khảo và cách đọc
 
-Chạy `tests/server_test/run_server_test.sh` và `COVERAGE=1 tests/server_test/run_server_test.sh` trên WSL2 với `server.c` hiện tại:
+Chạy `tests/server_test/run_server_test.sh` và `COVERAGE=1 tests/server_test/run_server_test.sh`:
 
 ```text
-  [stale fd] CANCEL: client mới nhận nhầm "302 INVITE_CANCELLED 1"
-FAIL .../tests/server_test/test_server.c:1240: !leaked
-  [stale fd] DENY: client mới nhận nhầm "303 INVITE_DENIED"
-FAIL .../tests/server_test/test_server.c:1240: !leaked
-  [stale fd] LOGOUT: client mới nhận nhầm "302 INVITE_CANCELLED 1"
-FAIL .../tests/server_test/test_server.c:1240: !leaked
-  [stale fd] CHALLENGE: client mới nhận nhầm "301 NEW_INVITE 1 alice"
-FAIL .../tests/server_test/test_server.c:1240: !leaked
-1011 passed, 4 failed
+1011 passed, 0 failed
 
 ================ Độ phủ server.c ================
-Lines executed:96.65% of 747
+Lines executed:96.66% of 748
 Branches executed:100.00% of 494
 Taken at least once:93.72% of 494
 Calls executed:94.64% of 261
+
+TỔNG KẾT: PASS
 ```
 
 **Nhận xét:**
 
-**Coverage 96,7% dòng, 93,7% nhánh.** Phần chưa chạy tới chủ yếu là các nhánh lỗi hệ thống khó tạo trong test trong `server_main` (`setsockopt`, `listen`, `malloc`, `pthread_create` thất bại). Xem file `server.c.gcov` (dòng bắt đầu bằng `#####`) để biết chính xác dòng nào còn thiếu.
+Toàn bộ 1011 kiểm tra đều PASS. Các test tái sử dụng socket ở `CANCEL`, `DENY`, `LOGOUT`, `CHALLENGE` cũng đã PASS.
+
+**Coverage của `server.c`: 96,66% dòng, 93,72% nhánh.** Số liệu này chưa bao gồm `client.c`. Phần chưa chạy tới chủ yếu là các nhánh lỗi hệ thống trong `server_main` (`setsockopt`, `listen`, `malloc`, `pthread_create` thất bại). Xem file `server.c.gcov` để biết các dòng còn thiếu; dòng bắt đầu bằng `#####` là chưa được chạy qua.

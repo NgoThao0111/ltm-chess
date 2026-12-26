@@ -86,12 +86,12 @@ Kịch bản này kiểm tra phần nặng nhất của server: `LIST` duyệt t
 **Cách làm:** ghép client thành từng cặp (0, 1), (2, 3), ... Mỗi cặp chơi R ván liên tiếp:
 1. Người thách đấu gửi `CHALLENGE` → `105`. Người nhận chờ `301`, gửi `ACCEPT <id>` → `106`. Người thách đấu nhận `304`, cả hai nhận `305`.
 2. Hai bên đánh luân phiên: người đến lượt gửi `MOVE` và chờ `109`, người kia chờ `307 OPPONENT_MOVED`.
-3. Đánh kín 225 ô, cả hai nhận `308 MATCH_END ... 225 - DRAW` kèm 2 dòng người chơi và **đủ 225 dòng log**.
+3. Đánh kín 100 ô của bàn 10×10, cả hai nhận `308 MATCH_END ... 100 - DRAW` kèm 2 dòng người chơi và **đủ 100 dòng nước đi**.
 4. Sang ván sau thì đổi người thách đấu (người cầm X).
 
-**Vì sao chọn ván hoà?** Bàn cờ được dựng theo mẫu `board[r][c] = ((c/2 + r) % 2) ? 'O' : 'X'`: 113 ô X, 112 ô O, không hướng nào có 5 quân liên tiếp. Chọn ván hoà vì hai lý do:
-- Điểm của mọi người giữ nguyên bằng 0, nên ván sau không bị chặn bởi luật chênh hạng ±10 (`213 RANK_INVALID`). Nếu một bên luôn thắng, sau một ván 50 người +3 điểm và 50 người −3 điểm sẽ chênh nhau 50 bậc.
-- Mỗi ván tạo **tải tối đa**: 225 nước đi, và một thông báo `308` dài khoảng 230 dòng được gửi cho cả hai người và ghi vào `matches.log`.
+**Vì sao chọn ván hoà?** Bàn cờ được dựng theo mẫu `board[r][c] = ((c/2 + r) % 2) ? 'O' : 'X'`: 50 ô X, 50 ô O trên bàn 10×10, không hướng nào có 5 quân liên tiếp. Chọn ván hoà vì hai lý do:
+- Điểm của mọi người giữ nguyên bằng 0, nên ván sau không bị chặn bởi luật chênh hạng ±10 (`213 RANK_INVALID`). Nếu một bên luôn thắng, thứ hạng giữa nhóm 50 người thắng và nhóm 50 người thua có thể chênh nhau 50 bậc.
+- Mỗi ván đánh kín bàn tạo **100 nước đi**. Thông báo `308` có **103 dòng**: 1 dòng tiêu đề, 2 dòng người chơi và 100 dòng nước đi. Cùng nội dung được gửi cho cả hai người và ghi vào `matches.log`.
 
 Ngoài độ trễ `MOVE`, kịch bản còn đo `MATCH(ván)`: thời gian từ lúc gửi `CHALLENGE` đến khi nhận xong `308`.
 
@@ -155,34 +155,40 @@ Server có thể chạy trên một máy khác trong mạng LAN: `./tests/load_t
 
 ## 4. Kết quả tham khảo và cách đọc
 
-Chạy `tests/load_test/run_load_test.sh` với cấu hình mặc định trên WSL2, 12 nhân, server build `-O2`:
+Chạy `tests/load_test/run_load_test.sh` với cấu hình mặc định (`N=100`, `K=50`, `R=2`) trên WSL2, server build `-O2`:
 
 ```text
-capacity (150 client):  Được phục vụ 100 | 309 SERVER_FULL: 50            PASS
-  CONNECT  p50 0.07 ms | p95 1010 ms
+capacity (150 client):  Được phục vụ 100 | 309 SERVER_FULL: 50       PASS
+  CONNECT  p50 0.08 ms | p95 1004.12 ms | p99 1005.44 ms
 
-list (100 client × 50 LIST):                                              PASS
-  LIST     p50 388 ms | p95 1224 ms | p99 1824 ms | max 3748 ms | ~199 request/s
+list (100 client × 50 LIST = 5000 LIST):                            PASS
+  LIST     p50 435.89 ms | p95 1507.89 ms | p99 2251.79 ms | max 5444.09 ms
+  Toàn kịch bản: 32.01 s | 5400 request thành công | 169 request/s
 
-game (50 cặp × 2 ván × 225 nước):                                         PASS
-  MOVE     p50 0.50 ms | p95 2.30 ms | p99 3.77 ms | ~2190 request/s
-  MATCH    ~5.2 s/ván, 100/100 ván hoàn thành
+game (50 cặp × 2 ván × 100 nước = 10000 MOVE):                       PASS
+  MOVE     p50 0.76 ms | p95 3.27 ms | p99 5.60 ms | max 18.70 ms
+  MATCH    trung bình 2.32 s/ván | 100/100 ván hoàn thành
+  Toàn kịch bản: 4.79 s | 10500 request thành công | 2191 request/s
 
-churn (50 client × 50 lần ngắt đột ngột): 2500 lần kết nối, 100/100 slot  PASS
+churn (50 client × 50 lần ngắt đột ngột = 2500 lượt kết nối):        PASS
+  LOGIN    p50 51.42 ms | p95 128.42 ms | p99 169.69 ms
+  Kiểm tra rò slot: 100/100 kết nối mới được phục vụ
 
-Tài nguyên: RSS lớn nhất 5.4 MB, 101 thread, 105 FD
-            Sau khi chạy xong: 1 thread, 4 FD (không rò tài nguyên)
-SAN=thread (N=40): không có data race
+Tài nguyên: RSS lớn nhất 5.0 MB | 101 thread | 105 FD
+            Sau khi chạy xong: RSS 3.4 MB | 1 thread | 4 FD
+TỔNG KẾT: PASS
 ```
+
+Throughput được tính cho tất cả các lệnh trong từng kịch bản, gồm cả đăng ký, đăng nhập và thoát.
 
 **Nhận xét rút ra từ kết quả:**
 
-1. **Server ổn định ở mức tải thiết kế.** 100 client và 100 ván đấu song song (22 500 nước đi) chạy xong với 0 lỗi. Server từ chối đúng các kết nối vượt quá giới hạn, và sau khi tải kết thúc thì trả lại toàn bộ thread và FD.
+1. **Cả 4 kịch bản đều PASS, không có lỗi.** Kịch bản game có 100 client, ghép thành 50 cặp; mỗi cặp chơi 2 ván, tổng cộng 100 ván và 10 000 nước đi. Sau khi các client thoát, server còn 1 thread và 4 FD.
 
-2. **`LIST` là điểm nghẽn rõ nhất.** p50 là 388 ms và Max gần 4 s, trong khi `MOVE` chỉ khoảng 0,5 ms. Nguyên nhân nằm ở `handle_list`: với mỗi người chơi trong danh sách, server gọi `get_rank()` 3 lần, và mỗi lần lại **mở và đọc toàn bộ `users.txt`**. Tất cả diễn ra khi đang giữ `lock` toàn cục. Một lệnh LIST với 100 người online nghĩa là khoảng 300 lần đọc file, và trong suốt thời gian đó mọi thread khác phải chờ. `LOGOUT` trong kịch bản này cũng chậm (p50 113 ms) vì phải chờ `lock` đang bị các LIST giữ. Hướng cải thiện: tính hạng một lần cho mỗi điểm số, hoặc giữ bảng điểm trong RAM thay vì đọc file mỗi lần.
+2. **`LIST` là điểm nghẽn rõ nhất.** p50 là 435,89 ms và Max khoảng 5,44 s. `handle_list` gọi `get_rank()` nhiều lần; mỗi lần lại mở và đọc `users.txt` trong khi đang giữ mutex. Có thể cải thiện bằng cách tính hạng ít lần hơn hoặc lưu bảng điểm trong RAM.
 
-3. **CONNECT có p95 khoảng 1 s** khi 150 client kết nối cùng lúc. Lý do: hàng đợi `listen(server_socket, MAX_CLIENTS)` chỉ chứa 100 kết nối đang chờ `accept`. Khi hàng đợi đầy, kernel bỏ gói SYN và client phải gửi lại sau 1 s (cơ chế timeout của TCP). Đây là hành vi của TCP, không phải lỗi logic của server. Tăng backlog của `listen` sẽ giảm hiện tượng này.
+3. **CONNECT có p95 khoảng 1 s** khi 150 client cùng kết nối. Server phục vụ đúng 100 client và trả `309 SERVER_FULL` cho 50 client còn lại.
 
-4. **Một ván 225 nước mất khoảng 5,2 s,** chủ yếu là thời gian khứ hồi của 225 lượt nối tiếp nhau. Chỉ số này phản ánh khá đúng thời gian thực mà người chơi phải chờ server.
+4. **Một ván 100 nước mất trung bình khoảng 2,32 s**, tính từ lúc gửi `CHALLENGE` đến khi nhận đủ kết quả và log `308`.
 
-Để tìm **ngưỡng chịu tải**, tăng dần `K` hoặc `R` và theo dõi p99. Ngưỡng là điểm mà p99 bắt đầu tăng vọt hoặc bắt đầu xuất hiện lỗi hết thời gian chờ. Riêng số kết nối thì không cần tìm, vì nó bị giới hạn cứng bởi `MAX_CLIENTS = 100`.
+Kết quả có thể thay đổi theo máy và tải lúc chạy. Có thể tăng `K` hoặc `R` để kiểm tra thêm; số kết nối được phục vụ đồng thời vẫn giới hạn ở 100 theo `MAX_CLIENTS`.

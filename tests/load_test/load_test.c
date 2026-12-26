@@ -325,12 +325,12 @@ static void *run_list(void *arg) {
     return NULL;
 }
 
-// ---- game: từng cặp client thách đấu nhau và đánh hết 225 ô (hoà) ----
+// ---- game: từng cặp client thách đấu nhau và đánh hết BOARD * BOARD ô (hoà) ----
 //
 // Bàn cờ hoà dựng theo mẫu board[r][c] = ((c/2 + r) % 2) ? 'O' : 'X'
-// (113 ô X, 112 ô O, không có 5 quân liên tiếp ở bất kỳ hướng nào).
+// Với BOARD = 10: 50 ô X, 50 ô O, không có 5 quân liên tiếp ở bất kỳ hướng nào.
 // Dùng ván hoà để điểm của mọi người luôn bằng 0 → không vướng luật chênh hạng ±10,
-// và mỗi ván tạo tải lớn nhất có thể: 225 nước đi + log 308 dài ~225 dòng.
+// và mỗi ván tạo tải lớn nhất có thể: 100 nước đi + log 308 có 103 dòng.
 static int x_cells[113][2], o_cells[112][2];
 
 static void build_draw_board(void) {
@@ -342,7 +342,7 @@ static void build_draw_board(void) {
         }
 }
 
-// Đọc thông báo 308 và kiểm tra nó: 225 nước, DRAW, đủ số dòng log.
+// Đọc thông báo 308 và kiểm tra BOARD * BOARD nước, DRAW, đủ số dòng log.
 static int read_match_end(Conn *c, LocalStats *ls, int id) {
     char line[LINE_MAX_LEN];
     if (!expect(c, "308", line, sizeof line)) {
@@ -408,7 +408,7 @@ static void *run_game(void *arg) {
             ok = 0;
         }
 
-        // X đánh nước 0, 2, 4, ...; O đánh nước 1, 3, 5, ... Tổng 225 nước.
+        // X đánh nước 0, 2, 4, ...; O đánh nước 1, 3, 5, ... Tổng BOARD * BOARD nước.
         int mine = 0;
         for (int m = 0; ok && m < BOARD * BOARD; m++) {
             int my_turn = (m % 2 == 0) == is_x;
