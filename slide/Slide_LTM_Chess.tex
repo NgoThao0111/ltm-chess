@@ -1,0 +1,354 @@
+\documentclass[t, aspectratio=169]{beamer}
+% Build (trong thư mục slide/): latexmk -pdf Slide_LTM_Chess.tex
+\usepackage[utf8]{vietnam}
+\usepackage{amsmath,amssymb}
+\usepackage{lmodern}
+\usepackage{enumitem}
+
+\def\slideContentLeftMargin{0.5cm}
+\def\slideContentRightMargin{1cm}
+\def\hustHeaderHeight{1cm}
+\def\slideContentBotMargin{3.5cm}
+\usepackage[blue, 169]{beamerthemeHUST}
+
+\renewcommand{\titlePageTitleX}{-0.5cm}
+\renewcommand{\titlePageTitleY}{0.1cm}
+\renewcommand{\hustTitleAlign}{\alignLeft}
+\renewcommand{\hustSubtitleAlign}{\alignLeft}
+\renewcommand{\hustAuthorAlign}{\alignLeft}
+\renewcommand{\hustInstAlign}{\alignLeft}
+
+\definecolor{hInk}{HTML}{222222}
+\definecolor{hNavy}{HTML}{003366}
+\definecolor{hSoft}{HTML}{EAF1F7}
+\definecolor{hRed}{HTML}{C8203C}
+\definecolor{hGray}{HTML}{5B7083}
+\definecolor{hLine}{HTML}{B9CDDD}
+\definecolor{hPink}{HTML}{FBEBEE}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+
+% --- Lệnh vẽ: tọa độ tính bằng cm từ góc trên bên trái slide (16 x 9), y hướng xuống ---
+\newcommand{\fs}[1]{\fontsize{#1}{\dimexpr #1pt*12/10\relax}\selectfont}
+\newenvironment{slidecanvas}{\begin{tikzpicture}[remember picture, overlay,
+  shift={(current page.north west)}, x=1cm, y=-1cm, >=latex, line width=0.8pt]}{\end{tikzpicture}}
+% \SlideBox{x}{y}{rộng}{cao}{màu nền}{màu viền}{nội dung}
+\newcommand{\SlideBox}[7]{%
+  \draw[rounded corners=2pt, fill=#5, draw=#6] (#1,#2) rectangle ++(#3,#4);
+  \node[inner sep=0pt, text width=\dimexpr #3cm-0.24cm\relax] at ({#1+#3/2},{#2+#4/2}) {#7\par};}
+% \SlideText{x trái}{y giữa}{rộng}{nội dung}
+\newcommand{\SlideText}[4]{\node[inner sep=0pt, anchor=west, text width=#3cm] at (#1,#2) {#4\par};}
+% \SlideCard{x}{y}{rộng}{cao}{màu nền}{màu tiêu đề}{tiêu đề}{cỡ chữ}{các \item}
+\newcommand{\SlideCard}[9]{%
+  \fill[rounded corners=2pt, #5] (#1,#2) rectangle ++(#3,#4);
+  \node[inner sep=0pt, anchor=west] at ({#1+0.25},{#2+0.37}) {\fs{9.5}\bfseries\color{#6}#7};
+  \node[inner sep=0pt, anchor=north west, text width=\dimexpr #3cm-0.5cm\relax] at ({#1+0.25},{#2+0.72}) {%
+    \color{hInk}\fs{#8}\raggedright
+    \begin{itemize}[label=\textcolor{#6}{\textbullet}, leftmargin=0.3cm, labelsep=0.13cm, itemsep=2.5pt, topsep=0pt, parsep=0pt, partopsep=0pt]
+    #9
+    \end{itemize}};}
+
+\DeclareRobustCommand{\titlered}{\color{hRed}}
+\title[Xây dựng ứng dụng chơi cờ caro trực tuyến]{\texorpdfstring{\titlered Xây dựng ứng dụng\\ chơi cờ caro trực tuyến}{Xây dựng ứng dụng chơi cờ caro trực tuyến}}
+\author{\texorpdfstring{Ngô Thanh Thảo - 20235837 \\ Nguyễn Thị Khánh Vân - 20235869}{Ngô Thanh Thảo, Nguyễn Thị Khánh Vân}}
+\institute{Học phần IT4062 - Thực hành Lập trình mạng}
+
+\begin{document}
+\husttitlepage
+\showPageNumber
+\useStyleHustFull
+
+\begin{frame}{Mục tiêu và phạm vi}
+\begin{slidecanvas}
+\SlideCard{0.5}{1.5}{7.4}{5.8}{hSoft}{hNavy}{\fs{12}Mục tiêu}{11}{
+  \item Xây dựng ứng dụng chơi cờ caro trực tuyến giữa hai người chơi qua mạng
+  \item \textbf{Server}: trung tâm điều phối và trọng tài của mọi ván đấu, phục vụ nhiều người chơi cùng lúc
+  \item \textbf{Client}: nơi người chơi nhập lệnh, gửi yêu cầu lên server và hiển thị bàn cờ, kết quả, thông báo nhận về
+}
+\SlideCard{8.1}{1.5}{7.4}{5.8}{hSoft}{hNavy}{\fs{12}Phạm vi}{11}{
+  \item Bàn cờ 10$\times$10
+  \item Tối đa 100 kết nối đồng thời
+  \item Tối đa 50 ván song song
+  \item Tài khoản, phiên, xếp hạng
+  \item Thách đấu, nhận, từ chối, hủy
+  \item Đánh cờ, xin ngừng ván
+  \item Lưu và gửi log ván đấu
+}
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Kĩ thuật sử dụng}
+\begin{slidecanvas}
+\SlideBox{0.5}{1.9}{2.5}{1.5}{white}{hustprimary}{\color{hInk}\fs{8.5}\centering \textbf{Client A}\\ \texttt{select()}}
+\SlideBox{0.5}{3.6}{2.5}{1.5}{white}{hustprimary}{\color{hInk}\fs{8.5}\centering \textbf{Client B}\\ \texttt{select()}}
+\SlideBox{4.7}{1.4}{10.8}{3.9}{hSoft}{hSoft}{\color{hInk}\fs{8.5}\centering }
+\SlideText{4.9}{1.675}{6}{\color{hNavy}\fs{8.5}\bfseries\raggedright Server, cổng 8080}
+\SlideBox{5}{2.05}{2.6}{1.2}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering Thread client A}
+\SlideBox{5}{3.75}{2.6}{1.2}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering Thread client B}
+\SlideBox{8.5}{2.05}{3.4}{2.9}{white}{hRed}{\color{hInk}\fs{8}\centering \textbf{Một mutex}\\ \texttt{clients[]}\\ \texttt{invites[]}\\ \texttt{matches[]}\\ Tài nguyên dùng chung}
+\SlideBox{12.7}{2.05}{2.5}{1.2}{white}{hGray}{\color{hInk}\fs{8.5}\centering \texttt{users.txt}}
+\SlideBox{12.7}{3.75}{2.5}{1.2}{white}{hGray}{\color{hInk}\fs{8}\centering \texttt{matches.log}}
+\draw[<->,hGray] (3,2.65) -- (5,2.65);
+\draw[<->,hGray] (3,4.35) -- (5,4.35);
+\SlideText{3.05}{2.325}{1.6}{\color{hGray}\fs{8}\centering TCP}
+\SlideText{3.05}{4.025}{1.6}{\color{hGray}\fs{8}\centering TCP}
+\draw[<->,hGray] (7.6,2.65) -- (8.5,2.65);
+\draw[<->,hGray] (7.6,4.35) -- (8.5,4.35);
+\draw[<->,hGray] (11.9,2.65) -- (12.7,2.65);
+\draw[->,hGray] (11.9,4.35) -- (12.7,4.35);
+\SlideCard{0.5}{5.5}{7.4}{2.4}{hSoft}{hNavy}{Server}{8.5}{
+  \item Mỗi client một thread (\texttt{pthread}, detach)
+  \item Một mutex cho toàn bộ dữ liệu dùng chung
+  \item Lưu trữ bằng file text
+}
+\SlideCard{8.1}{5.5}{7.4}{2.4}{hSoft}{hNavy}{Client}{8.5}{
+  \item Một thread, \texttt{select()} trên bàn phím và socket
+  \item Tự ghép dòng, vẽ bàn cờ trên terminal
+}
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Thiết kế giao thức}
+\begin{slidecanvas}
+\fill[hNavy] (0.5,1.25) rectangle (15.5,1.8);
+\SlideText{0.6}{1.525}{4}{\color{white}\fs{8}\bfseries\raggedright Câu hỏi}
+\SlideText{4.8}{1.525}{2.4}{\color{white}\fs{8}\bfseries\raggedright Lựa chọn}
+\SlideText{7.4}{1.525}{8}{\color{white}\fs{8}\bfseries\raggedright Cụ thể}
+\SlideText{0.6}{2.19}{4}{\color{hNavy}\fs{8}\bfseries\raggedright Text hay binary?}
+\SlideText{4.8}{2.19}{2.4}{\color{hInk}\fs{8}\raggedright \textbf{Text}}
+\SlideText{7.4}{2.19}{8}{\color{hInk}\fs{8}\raggedright Mỗi thông điệp một dòng, kết thúc bằng \texttt{\textbackslash{}n}; phản hồi mở đầu bằng mã 3 chữ số}
+\draw[hLine] (0.5,2.58) -- (15.5,2.58);
+\SlideText{0.6}{2.97}{4}{\color{hNavy}\fs{8}\bfseries\raggedright Bị động hay chủ động?}
+\SlideText{4.8}{2.97}{2.4}{\color{hInk}\fs{8}\raggedright \textbf{Chủ động}}
+\SlideText{7.4}{2.97}{8}{\color{hInk}\fs{8}\raggedright Bên cạnh trả lời yêu cầu của client thì chủ động đẩy thông báo khi có sự kiện}
+\draw[hLine] (0.5,3.36) -- (15.5,3.36);
+\SlideText{0.6}{3.75}{4}{\color{hNavy}\fs{8}\bfseries\raggedright Xử lý lần lượt hay theo cụm?}
+\SlideText{4.8}{3.75}{2.4}{\color{hInk}\fs{8}\raggedright \textbf{Lần lượt}}
+\SlideText{7.4}{3.75}{8}{\color{hInk}\fs{8}\raggedright Tuần tự trong một kết nối; các client được phục vụ song song}
+\draw[hLine] (0.5,4.14) -- (15.5,4.14);
+\SlideText{0.6}{4.53}{4}{\color{hNavy}\fs{8}\bfseries\raggedright Có theo phiên?}
+\SlideText{4.8}{4.53}{2.4}{\color{hInk}\fs{8}\raggedright \textbf{Có}}
+\SlideText{7.4}{4.53}{8}{\color{hInk}\fs{8}\raggedright Phiên gắn với mỗi kết nối TCP, khi logout sẽ không ngắt phiên, 1 phiên có 4 trạng thái}
+\draw[hLine] (0.5,4.92) -- (15.5,4.92);
+\SlideText{0.6}{5.47}{4}{\color{hNavy}\fs{8}\bfseries\raggedright Xác thực thế nào?}
+\SlideText{4.8}{5.47}{2.4}{\color{hInk}\fs{8}\raggedright \textbf{Tên + mật khẩu}}
+\SlideText{7.4}{5.47}{8}{\color{hInk}\fs{8}\raggedright So khớp với \texttt{users.txt}; mỗi tài khoản chỉ một phiên tại một thời điểm. Phiên lưu kết quả xác thực, không cần xác thực lại mỗi lần yêu cầu}
+\draw[hLine] (0.5,6.02) -- (15.5,6.02);
+\SlideText{0.6}{6.27}{4}{\color{hNavy}\fs{8}\bfseries\raggedright Có bảo mật?}
+\SlideText{4.8}{6.27}{2.4}{\color{hInk}\fs{8}\raggedright \textbf{Chưa}}
+\SlideText{7.4}{6.27}{8}{\color{hInk}\fs{8}\raggedright Dữ liệu truyền và mật khẩu lưu đều ở dạng bản rõ}
+\draw[hLine] (0.5,6.52) -- (15.5,6.52);
+\fill[hNavy] (0.5,6.75) rectangle (15.5,7.3);
+\SlideText{0.6}{7.025}{2.4}{\color{white}\fs{8}\bfseries\raggedright Mã phản hồi}
+\SlideText{3.2}{7.025}{3.5}{\color{white}\fs{8}\bfseries\raggedright \texttt{1xx}}
+\SlideText{6.9}{7.025}{3.1}{\color{white}\fs{8}\bfseries\raggedright \texttt{2xx}}
+\SlideText{10.2}{7.025}{5.2}{\color{white}\fs{8}\bfseries\raggedright \texttt{3xx}}
+\SlideText{0.6}{7.575}{2.4}{\color{hNavy}\fs{8}\bfseries\raggedright Ý nghĩa}
+\SlideText{3.2}{7.575}{3.5}{\color{hInk}\fs{8}\raggedright Yêu cầu thành công}
+\SlideText{6.9}{7.575}{3.1}{\color{hInk}\fs{8}\raggedright Yêu cầu bị lỗi}
+\SlideText{10.2}{7.575}{5.2}{\color{hInk}\fs{8}\raggedright Thông báo server chủ động gửi}
+\draw[hLine] (0.5,7.85) -- (15.5,7.85);
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Truyền dòng và xử lý ngắt kết nối}
+\begin{slidecanvas}
+\SlideBox{0.5}{1.45}{2.45}{1.2}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering \texttt{recv()}\\ từng byte}
+\draw[->,hGray] (2.95,2.05) -- (3.55,2.05);
+\SlideBox{3.55}{1.45}{2.45}{1.2}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering Ghép tới\\ khi gặp \texttt{\textbackslash{}n}}
+\draw[->,hGray] (6,2.05) -- (6.6,2.05);
+\SlideBox{6.6}{1.45}{2.45}{1.2}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering Kiểm tra và\\ xử lý lệnh}
+\draw[->,hGray] (9.05,2.05) -- (9.65,2.05);
+\SlideBox{9.65}{1.45}{2.45}{1.2}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering \texttt{send()} tới\\ khi hết dữ liệu}
+\SlideBox{12.7}{1.45}{2.8}{1.2}{hRed}{hRed}{\color{white}\fs{8.5}\centering Dọn dẹp và\\ đóng socket}
+\draw[->,hRed] (12.1,2.05) -- (12.7,2.05);
+\draw[-,hGray] (10.875,2.65) -- (10.875,3.1);
+\draw[-,hGray] (10.875,3.1) -- (1.725,3.1);
+\draw[->,hGray] (1.725,3.1) -- (1.725,2.65);
+\SlideText{3.5}{3.355}{5.6}{\color{hGray}\fs{8}\centering lặp lại cho lệnh tiếp theo}
+\SlideText{11.3}{3.125}{4.2}{\color{hRed}\fs{8}\raggedleft \texttt{QUIT}, đóng kết nối\\ hoặc lỗi}
+\SlideCard{0.5}{3.75}{7.4}{4.15}{hSoft}{hNavy}{Truyền dòng}{8.5}{
+  \item TCP là luồng byte: một lần nhận có thể là nửa lệnh hoặc nhiều lệnh
+  \item Dòng quá 1023 ký tự: bỏ tới hết dòng, báo lỗi yêu cầu quá dài cho client
+  \item Hàm \texttt{send()} của server dùng 2 cờ: \texttt{MSG\_NOSIGNAL} để server không bị dừng khi client đã đóng kết nối, \texttt{MSG\_DONTWAIT} để không bị treo khi client nhận chậm
+}
+\SlideCard{8.1}{3.75}{7.4}{4.15}{hPink}{hRed}{Khi client thoát hoặc mất kết nối}{8.5}{
+  \item Đang chơi: xử thua, đối thủ +3 điểm
+  \item Hủy các lời mời liên quan, thông báo cho những client liên quan
+  \item Trả chỗ trong \texttt{clients[]}, kết thúc thread
+}
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Tài khoản và phiên đăng nhập}
+\begin{slidecanvas}
+\SlideCard{0.5}{1.5}{6}{3.05}{hSoft}{hNavy}{Đăng ký}{9}{
+  \item Tên: chữ và số, 1--30 ký tự
+  \item Mật khẩu: 1--30 ký tự
+  \item Có kiểm tra trùng username
+  \item Ghi vào \texttt{users.txt}, 0 điểm
+}
+\SlideCard{0.5}{4.75}{6}{3.05}{hSoft}{hNavy}{Đăng nhập}{9}{
+  \item Kiểm tra sai tên/mật khẩu hoặc đã đăng nhập ở 1 phiên khác
+  \item Đúng: trả điểm và thứ hạng
+}
+\SlideBox{7}{1.6}{2.7}{1.15}{hGray}{hGray}{\color{white}\fs{8}\centering \textbf{CONNECTED}\\ chưa đăng nhập}
+\SlideBox{12.8}{1.6}{2.7}{1.15}{hustprimary}{hustprimary}{\color{white}\fs{8}\centering \textbf{FREE}\\ sẵn sàng}
+\SlideBox{7}{5.55}{2.7}{1.15}{hNavy}{hNavy}{\color{white}\fs{8}\centering \textbf{INVITING}\\ chờ trả lời}
+\SlideBox{12.8}{5.55}{2.7}{1.15}{hRed}{hRed}{\color{white}\fs{8}\centering \textbf{INGAME}\\ đang chơi}
+\draw[->,hGray] (9.7,1.95) -- (12.8,1.95);
+\draw[->,hGray] (12.8,2.4) -- (9.7,2.4);
+\SlideText{9.8}{1.675}{2.9}{\color{hInk}\fs{8}\centering \texttt{LOGIN}}
+\SlideText{9.8}{2.675}{2.9}{\color{hInk}\fs{8}\centering \texttt{LOGOUT}}
+\draw[->,hGray] (12.95,2.75) -- (8.8,5.55);
+\draw[->,hGray] (8,5.55) -- (12.8,2.68);
+\SlideText{7}{3.65}{3.1}{\color{hInk}\fs{8}\raggedleft \texttt{CANCEL}\\ hoặc bị từ chối}
+\SlideText{10.9}{4.625}{2.2}{\color{hInk}\fs{8}\raggedright \texttt{CHALLENGE}}
+\draw[->,hGray] (9.7,6.125) -- (12.8,6.125);
+\SlideText{9.8}{6.425}{2.9}{\color{hInk}\fs{8}\centering được chấp nhận}
+\draw[->,hGray] (13.7,2.75) -- (13.7,5.55);
+\draw[->,hGray] (14.6,5.55) -- (14.6,2.75);
+\SlideText{12.15}{3.825}{1.45}{\color{hInk}\fs{8}\raggedleft \texttt{ACCEPT}}
+\SlideText{14.7}{4.05}{0.8}{\color{hInk}\fs{8}\raggedright hết\\ ván}
+\SlideBox{7}{7.1}{8.5}{0.7}{hPink}{hPink}{\color{hRed}\fs{8.5}\bfseries\centering Lệnh sai trạng thái bị từ chối}
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Danh sách người chơi và thách đấu}
+\begin{slidecanvas}
+\draw[-,hLine,dashed] (1.4,2.05) -- (1.4,7.85);
+\SlideBox{0.5}{1.4}{1.8}{0.65}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\bfseries\centering An}
+\draw[-,hLine,dashed] (4.75,2.05) -- (4.75,7.85);
+\SlideBox{3.85}{1.4}{1.8}{0.65}{hNavy}{hNavy}{\color{white}\fs{8.5}\bfseries\centering Server}
+\draw[-,hLine,dashed] (8.1,2.05) -- (8.1,7.85);
+\SlideBox{7.2}{1.4}{1.8}{0.65}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\bfseries\centering Bình}
+\draw[->,hGray] (1.4,2.75) -- (4.75,2.75);
+\SlideText{1.45}{2.51}{3.25}{\color{hInk}\fs{7}\centering \texttt{LIST}}
+\draw[->,hGray] (4.75,3.37) -- (1.4,3.37);
+\SlideText{1.45}{3.13}{3.25}{\color{hInk}\fs{7}\centering \texttt{104 LIST\_SUCCESS}}
+\draw[->,hGray] (1.4,3.99) -- (4.75,3.99);
+\SlideText{1.45}{3.75}{3.25}{\color{hInk}\fs{7}\centering \texttt{CHALLENGE binh}}
+\draw[->,hGray] (4.75,4.61) -- (1.4,4.61);
+\SlideText{1.45}{4.37}{3.25}{\color{hInk}\fs{7}\centering \texttt{105 CHALLENGE\_SENT 7}}
+\draw[->,hRed] (4.75,5.23) -- (8.1,5.23);
+\SlideText{4.8}{4.99}{3.25}{\color{hRed}\fs{7}\centering \texttt{301 NEW\_INVITE 7 an}}
+\draw[->,hGray] (8.1,5.85) -- (4.75,5.85);
+\SlideText{4.8}{5.61}{3.25}{\color{hInk}\fs{7}\centering \texttt{ACCEPT 7}}
+\draw[->,hGray] (4.75,6.47) -- (8.1,6.47);
+\SlideText{4.8}{6.23}{3.25}{\color{hInk}\fs{7}\centering \texttt{106 ACCEPT\_SUCCESS}}
+\draw[->,hRed] (4.75,7.09) -- (1.4,7.09);
+\SlideText{1.45}{6.85}{3.25}{\color{hRed}\fs{7}\centering \texttt{304 INVITE\_ACCEPTED}}
+\SlideBox{1.4}{7.35}{6.7}{0.5}{hPink}{hPink}{\color{hRed}\fs{8}\centering \texttt{305 NEW\_MATCH} gửi cho cả hai}
+\SlideCard{9.5}{1.4}{6}{1.95}{hSoft}{hNavy}{LIST: ai có thể thách đấu}{8.5}{
+  \item Đang \texttt{FREE}, không phải chính mình
+  \item Chênh không quá 10 bậc
+}
+\SlideCard{9.5}{3.55}{6}{2.9}{hSoft}{hNavy}{DENY và CANCEL}{8.5}{
+  \item \texttt{DENY}: người nhận từ chối lời mời, server báo lại cho người gửi
+  \item \texttt{CANCEL}: người gửi rút lời mời đang chờ, server báo cho người nhận
+}
+\SlideBox{9.5}{6.65}{6}{1.2}{hSoft}{hSoft}{\color{hInk}\fs{8.5}\raggedright Khi gửi lời mời hoặc vào ván, các lời mời đang chờ gửi tới người đó tự hủy}
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Ván đấu: nước đi, kết quả và log}
+\begin{slidecanvas}
+\SlideBox{0.5}{1.4}{3.3}{1.05}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering \texttt{MOVE r c}}
+\draw[->,hGray] (3.8,1.925) -- (4.4,1.925);
+\SlideBox{4.4}{1.4}{3.3}{1.05}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering Đúng lượt,\\ trong bàn, ô trống?}
+\draw[->,hGray] (7.7,1.925) -- (8.3,1.925);
+\SlideBox{8.3}{1.4}{3.3}{1.05}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering Thông báo cho\\ người chơi và đối thủ}
+\draw[->,hGray] (11.6,1.925) -- (12.2,1.925);
+\SlideBox{12.2}{1.4}{3.3}{1.05}{hustprimary}{hustprimary}{\color{white}\fs{8.5}\centering 5 quân liền\\ hoặc đủ 100 nước?}
+\SlideBox{0.5}{2.95}{3.9}{0.92}{hPink}{hPink}{\color{hInk}\fs{8}\centering \textbf{5 quân / hòa}\\ \texttt{FIVE}, \texttt{DRAW}}
+\draw[->,hRed] (4.4,3.41) -- (5.6,4);
+\SlideBox{0.5}{4}{3.9}{0.92}{hPink}{hPink}{\color{hInk}\fs{8}\centering \textbf{Xin ngừng ván}\\ \texttt{SURRENDER}}
+\draw[->,hRed] (4.4,4.46) -- (5.6,4.46);
+\SlideBox{0.5}{5.05}{3.9}{0.92}{hPink}{hPink}{\color{hInk}\fs{8}\centering \textbf{Mất kết nối}\\ \texttt{DISCONNECT}}
+\draw[->,hRed] (4.4,5.51) -- (5.6,4.92);
+\SlideBox{5.6}{3.7}{3.5}{1.52}{hRed}{hRed}{\color{white}\fs{8.5}\centering 1 phiên gọi\\ \texttt{finish\_match()}}
+\SlideBox{10.3}{2.95}{5.2}{0.92}{hSoft}{hSoft}{\color{hInk}\fs{8}\raggedright Cập nhật điểm: file tạm rồi \texttt{rename()}}
+\draw[->,hRed] (9.1,4) -- (10.3,3.41);
+\SlideBox{10.3}{4}{5.2}{0.92}{hSoft}{hSoft}{\color{hInk}\fs{8}\raggedright Ghi log vào \texttt{matches.log}}
+\draw[->,hRed] (9.1,4.46) -- (10.3,4.46);
+\SlideBox{10.3}{5.05}{5.2}{0.92}{hSoft}{hSoft}{\color{hInk}\fs{8}\raggedright Gửi log cho cả hai}
+\draw[->,hRed] (9.1,4.92) -- (10.3,5.51);
+\draw[-,hRed] (13.85,2.45) -- (13.85,2.7);
+\draw[-,hRed] (13.85,2.7) -- (2.45,2.7);
+\draw[->,hRed] (2.45,2.7) -- (2.45,2.95);
+\SlideBox{0.5}{6.25}{15}{1.65}{white}{hLine}{\color{hInk}\fs{8.5}\centering }
+\SlideText{0.75}{7.07}{14.5}{\color{hInk}\fs{7}\raggedright \texttt{308 MATCH\_END 2026/12/20-09:15:02AM 2026/12/20-09:21:40AM 9 an FIVE}\\ \texttt{an 127.0.0.1 3}\\ \texttt{binh 127.0.0.1 0}\\ \texttt{1 an 4 4}   ... tiếp tục tới nước thứ 9}
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Kết quả kiểm thử: tất cả đều đạt}
+\begin{slidecanvas}
+\SlideText{0.5}{1.525}{7}{\color{hNavy}\fs{9.5}\bfseries\raggedright Unit test}
+\fill[hNavy] (0.5,1.8) rectangle (15.5,2.35);
+\SlideText{0.6}{2.075}{2.8}{\color{white}\fs{8.5}\bfseries\raggedright Thành phần}
+\SlideText{3.6}{2.075}{4}{\color{white}\fs{8.5}\bfseries\raggedright Phép kiểm tra đạt}
+\SlideText{7.8}{2.075}{3.7}{\color{white}\fs{8.5}\bfseries\raggedright Độ phủ dòng}
+\SlideText{11.7}{2.075}{3.7}{\color{white}\fs{8.5}\bfseries\raggedright Độ phủ nhánh}
+\SlideText{0.6}{2.625}{2.8}{\color{hNavy}\fs{8.5}\bfseries\raggedright Server}
+\SlideText{3.6}{2.625}{4}{\color{hInk}\fs{8.5}\raggedright 1011 / 1011}
+\SlideText{7.8}{2.625}{3.7}{\color{hInk}\fs{8.5}\raggedright 96,66\%}
+\SlideText{11.7}{2.625}{3.7}{\color{hInk}\fs{8.5}\raggedright 93,72\%}
+\draw[hLine] (0.5,2.9) -- (15.5,2.9);
+\SlideText{0.6}{3.175}{2.8}{\color{hNavy}\fs{8.5}\bfseries\raggedright Client}
+\SlideText{3.6}{3.175}{4}{\color{hInk}\fs{8.5}\raggedright 240 / 240}
+\SlideText{7.8}{3.175}{3.7}{\color{hInk}\fs{8.5}\raggedright 100\%}
+\SlideText{11.7}{3.175}{3.7}{\color{hInk}\fs{8.5}\raggedright 98,84\%}
+\draw[hLine] (0.5,3.45) -- (15.5,3.45);
+\SlideText{0.5}{3.875}{9}{\color{hNavy}\fs{9.5}\bfseries\raggedright Load test: 4 kịch bản, 0 lỗi}
+\fill[hNavy] (0.5,4.15) rectangle (15.5,4.7);
+\SlideText{0.6}{4.425}{2.2}{\color{white}\fs{8.5}\bfseries\raggedright Kịch bản}
+\SlideText{3}{4.425}{5.1}{\color{white}\fs{8.5}\bfseries\raggedright Tải}
+\SlideText{8.3}{4.425}{4.6}{\color{white}\fs{8.5}\bfseries\raggedright Kết quả}
+\SlideText{13.1}{4.425}{2.3}{\color{white}\fs{8.5}\bfseries\raggedright p95}
+\SlideText{0.6}{4.975}{2.2}{\color{hNavy}\fs{8.5}\bfseries\raggedright capacity}
+\SlideText{3}{4.975}{5.1}{\color{hInk}\fs{8.5}\raggedright 150 kết nối cùng lúc}
+\SlideText{8.3}{4.975}{4.6}{\color{hInk}\fs{8.5}\raggedright 100 được phục vụ, 50 nhận \texttt{309}}
+\SlideText{13.1}{4.975}{2.3}{\color{hInk}\fs{8.5}\raggedright -}
+\draw[hLine] (0.5,5.25) -- (15.5,5.25);
+\SlideText{0.6}{5.525}{2.2}{\color{hNavy}\fs{8.5}\bfseries\raggedright list}
+\SlideText{3}{5.525}{5.1}{\color{hInk}\fs{8.5}\raggedright 100 client, 5000 lệnh \texttt{LIST}}
+\SlideText{8.3}{5.525}{4.6}{\color{hInk}\fs{8.5}\raggedright Đúng nhưng chậm}
+\SlideText{13.1}{5.525}{2.3}{\color{hInk}\fs{8.5}\raggedright \textbf{1656 ms}}
+\draw[hLine] (0.5,5.8) -- (15.5,5.8);
+\SlideText{0.6}{6.075}{2.2}{\color{hNavy}\fs{8.5}\bfseries\raggedright game}
+\SlideText{3}{6.075}{5.1}{\color{hInk}\fs{8.5}\raggedright 50 ván song song, 10 000 nước}
+\SlideText{8.3}{6.075}{4.6}{\color{hInk}\fs{8.5}\raggedright 100 / 100 ván hoàn thành}
+\SlideText{13.1}{6.075}{2.3}{\color{hInk}\fs{8.5}\raggedright 2,38 ms}
+\draw[hLine] (0.5,6.35) -- (15.5,6.35);
+\SlideText{0.6}{6.625}{2.2}{\color{hNavy}\fs{8.5}\bfseries\raggedright churn}
+\SlideText{3}{6.625}{5.1}{\color{hInk}\fs{8.5}\raggedright 2500 lần ngắt đột ngột}
+\SlideText{8.3}{6.625}{4.6}{\color{hInk}\fs{8.5}\raggedright Không rò chỗ, thread, socket}
+\SlideText{13.1}{6.625}{2.3}{\color{hInk}\fs{8.5}\raggedright -}
+\draw[hLine] (0.5,6.9) -- (15.5,6.9);
+\SlideBox{0.5}{7.08}{15}{0.72}{hPink}{hPink}{\color{hRed}\fs{8.5}\bfseries\centering Điểm nghẽn là \texttt{LIST}: đọc lại \texttt{users.txt} nhiều lần trong khi giữ khóa chung}
+\end{slidecanvas}
+\end{frame}
+
+\begin{frame}{Hạn chế và hướng phát triển}
+\begin{slidecanvas}
+\fill[hNavy] (0.5,1.35) rectangle (15.5,1.9);
+\SlideText{0.6}{1.625}{7.3}{\color{white}\fs{8.5}\bfseries\raggedright Hạn chế}
+\SlideText{8.1}{1.625}{7.3}{\color{white}\fs{8.5}\bfseries\raggedright Hướng phát triển}
+\SlideText{0.6}{2.485}{7.3}{\color{hNavy}\fs{8.5}\bfseries\raggedright Mật khẩu và dữ liệu ở dạng bản rõ}
+\SlideText{8.1}{2.485}{7.3}{\color{hInk}\fs{8.5}\raggedright TLS cho đường truyền, băm mật khẩu khi lưu}
+\draw[hLine] (0.5,3.07) -- (15.5,3.07);
+\SlideText{0.6}{3.655}{7.3}{\color{hNavy}\fs{8.5}\bfseries\raggedright \texttt{LIST} chậm khi đông người chơi}
+\SlideText{8.1}{3.655}{7.3}{\color{hInk}\fs{8.5}\raggedright Giữ bảng điểm trong bộ nhớ hoặc dùng SQLite}
+\draw[hLine] (0.5,4.24) -- (15.5,4.24);
+\SlideText{0.6}{4.825}{7.3}{\color{hNavy}\fs{8.5}\bfseries\raggedright Chưa phát hiện kết nối treo hay người chơi bỏ máy}
+\SlideText{8.1}{4.825}{7.3}{\color{hInk}\fs{8.5}\raggedright Giới hạn thời gian mỗi nước, thời gian tồn tại lời mời}
+\draw[hLine] (0.5,5.41) -- (15.5,5.41);
+\SlideText{0.6}{5.995}{7.3}{\color{hNavy}\fs{8.5}\bfseries\raggedright Tối đa 100 client, một khóa chung}
+\SlideText{8.1}{5.995}{7.3}{\color{hInk}\fs{8.5}\raggedright \texttt{epoll} với thread pool, khóa riêng cho từng ván}
+\draw[hLine] (0.5,6.58) -- (15.5,6.58);
+\SlideText{0.6}{7.165}{7.3}{\color{hNavy}\fs{8.5}\bfseries\raggedright Client dòng lệnh, chỉ nối tới \texttt{127.0.0.1}}
+\SlideText{8.1}{7.165}{7.3}{\color{hInk}\fs{8.5}\raggedright Cho nhập địa chỉ server, làm giao diện đồ họa}
+\draw[hLine] (0.5,7.75) -- (15.5,7.75);
+\end{slidecanvas}
+\end{frame}
+
+\end{document}

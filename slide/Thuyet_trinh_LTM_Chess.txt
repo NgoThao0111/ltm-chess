@@ -1,0 +1,247 @@
+NỘI DUNG THUYẾT TRÌNH - GAME CỜ CARO TRỰC TUYẾN (IT4062)
+Mỗi phần dưới đây ứng với một slide. Phần "LỜI NÓI" để trình bày, phần "LÝ DO" và "CHI TIẾT"
+để giải thích thêm hoặc trả lời câu hỏi.
+
+
+=== SLIDE 1: Trang bìa ===
+
+LỜI NÓI
+Em chào thầy cô và các bạn. Hôm nay nhóm em trình bày project game cờ caro trực tuyến, viết bằng
+ngôn ngữ C trên TCP socket. Bài trình bày gồm năm phần: mục tiêu và kĩ thuật sử dụng, thiết kế giao
+thức, cách triển khai từng chức năng, kết quả kiểm thử, cuối cùng là hạn chế và hướng phát triển.
+
+
+=== SLIDE 2: Mục tiêu và phạm vi ===
+
+LỜI NÓI
+Mục tiêu là cho hai người chơi cờ caro với nhau qua mạng, trong đó server làm trọng tài: server giữ
+bàn cờ, kiểm tra nước đi và quyết định thắng thua. Client chỉ gửi lệnh và hiển thị kết quả.
+Ngoài phần đánh cờ, hệ thống có tài khoản, xếp hạng, thách đấu và ghi log từng ván.
+Về quy mô, server nhận tối đa 100 kết nối cùng lúc, tức là tối đa 50 ván song song. Người chơi chỉ
+thách đấu được người chênh không quá 10 bậc. Thắng được cộng 3 điểm, hòa giữ nguyên, thua trừ 3
+điểm nhưng không xuống dưới 0.
+Nhóm không làm giao diện đồ họa, mã hóa đường truyền và chơi lại ván dở sau khi mất kết nối.
+
+LÝ DO
+- Server làm trọng tài: nếu để client tự kiểm tra, một client bị sửa có thể đi sai luật hoặc tự nhận
+  thắng. Khi server giữ bàn cờ, hai người chơi luôn thấy cùng một ván.
+- Bàn 10x10: đủ chỗ để có thế trận, vừa một màn hình terminal và ván có tối đa 100 nước nên kích
+  thước log có giới hạn biết trước.
+
+
+=== SLIDE 3: Kĩ thuật sử dụng ===
+
+LỜI NÓI
+Hệ thống theo mô hình client-server trên TCP, cổng 8080. Ở server, thread chính chỉ làm việc accept.
+Mỗi client được giao cho một thread riêng. Các thread dùng chung ba mảng: danh sách client, lời mời
+và ván đấu, được bảo vệ bằng một mutex. Dữ liệu lâu dài nằm trong hai file text là users.txt và
+matches.log.
+Client chỉ có một thread, dùng select để cùng lúc chờ bàn phím và chờ socket. Nhờ đó khi người chơi
+chưa gõ gì, client vẫn hiện được lời mời hoặc nước đi của đối thủ.
+
+LÝ DO LỰA CHỌN KĨ THUẬT
+- TCP thay vì UDP: cờ caro cần đủ và đúng thứ tự từng nước đi, mất một nước là sai cả ván. TCP lo sẵn
+  việc này. Độ trễ thấp của UDP không có ích nhiều với game theo lượt.
+- Server dùng mỗi client một thread: code của từng client viết tuần tự "đọc lệnh, xử lý, trả lời" nên
+  dễ đọc và dễ kiểm tra. Với tối đa 100 client, số thread này máy chạy thoải mái. So với select/epoll,
+  cách này tốn bộ nhớ hơn khi có hàng nghìn client, nhưng không phải tự quản lý trạng thái đọc dở của
+  từng socket. So với fork, các thread dùng chung bộ nhớ nên chuyển nước đi giữa hai người chơi dễ hơn.
+- Một mutex chung: một thao tác thường đụng tới nhiều mảng, ví dụ ACCEPT sửa trạng thái hai client,
+  xóa lời mời và tạo ván. Một khóa duy nhất làm cả chuỗi này là nguyên tử và không thể deadlock do
+  khóa chéo. Đổi lại các lệnh phải chờ nhau, như sẽ thấy ở phần kiểm thử.
+- Thread được detach: tự giải phóng tài nguyên khi client thoát, thread chính không phải join.
+- send dùng MSG_NOSIGNAL và MSG_DONTWAIT: MSG_NOSIGNAL để server không bị SIGPIPE làm chết khi client
+  đã đóng; MSG_DONTWAIT để một client nhận chậm không làm đứng cả server.
+- Lưu bằng file text: dữ liệu nhỏ, mở ra đọc được ngay và không cần cài thêm gì.
+- Client dùng select: chỉ có hai nguồn cần theo dõi nên một thread là đủ, không cần khóa.
+
+
+=== SLIDE 4: Thiết kế giao thức ===
+
+LỜI NÓI
+Slide này trả lời sáu câu hỏi thiết kế.
+Thứ nhất, thông điệp ở dạng text. Mỗi thông điệp là một dòng kết thúc bằng ký tự xuống dòng. Phản hồi
+bắt đầu bằng mã ba chữ số: 1xx là thành công, 2xx là lỗi, 3xx là thông báo, 999 là lỗi không xác định.
+Riêng LIST và kết thúc ván có thêm nhiều dòng, và dòng đầu cho biết số dòng theo sau.
+Thứ hai, server hoạt động kết hợp. Nó bị động khi trả lời yêu cầu, và chủ động khi đẩy thông báo, ví
+dụ có người thách đấu hoặc đối thủ vừa đi.
+Thứ ba, một kết nối gửi được nhiều yêu cầu. Server xử lý lần lượt từng yêu cầu của một client, còn
+nhiều client thì được phục vụ song song.
+Thứ tư, giao thức có phiên. Phiên gắn với kết nối TCP và có bốn trạng thái.
+Thứ năm, xác thực bằng tên đăng nhập và mật khẩu, mỗi tài khoản chỉ có một phiên tại một thời điểm.
+Cuối cùng, giao thức chưa được bảo mật: dữ liệu và mật khẩu đang ở dạng bản rõ.
+
+LÝ DO THIẾT KẾ NHƯ VẬY
+- Text thay vì binary: đọc được bằng mắt, thử được bằng telnet hoặc nc, không phải lo thứ tự byte hay
+  căn chỉnh struct giữa các máy. Thông điệp rất ngắn nên tiết kiệm vài byte bằng binary không đáng kể.
+- Mã ba chữ số: client chỉ cần đọc mã là biết loại thông điệp. Cách chia nhóm giống HTTP, FTP, SMTP
+  nhưng ý nghĩa các nhóm là do nhóm tự định nghĩa.
+- Server có phần chủ động: nếu chỉ bị động, client phải hỏi liên tục "đối thủ đi chưa?", vừa trễ vừa
+  tốn băng thông. Vì kết nối TCP luôn mở nên server gửi thẳng được. Hệ quả là 3xx có thể chen vào lúc
+  client đang chờ phản hồi, nên client phân biệt bằng mã đầu dòng.
+- Xử lý tuần tự trong một kết nối: lệnh sau thường phụ thuộc lệnh trước (LOGIN rồi mới LIST), và phản
+  hồi về đúng thứ tự nên không cần gắn mã số cho từng yêu cầu.
+- Có phiên: trò chơi vốn có trạng thái. Client không phải gửi lại mật khẩu hay mã ván trong mỗi lệnh.
+- Phiên gắn với kết nối, không dùng token: kết nối đứt là phiên kết thúc, không phải quản lý thời hạn
+  hay thu hồi token. Đổi lại chưa thể nối lại phiên cũ.
+- Mỗi tài khoản một phiên: tránh một tài khoản ở hai ván cùng lúc và biết chắc gửi thông báo về đâu.
+- Lỗi 205 dùng chung cho sai tên và sai mật khẩu: lệnh LOGIN không để lộ tên nào tồn tại. Tuy vậy
+  REGISTER (200) và CHALLENGE (211/212) vẫn cho biết điều này.
+- Chưa bảo mật: nhóm ưu tiên phần socket, luồng và giao thức. Hướng xử lý nằm ở slide cuối.
+
+CHI TIẾT
+Thứ tự kiểm tra lỗi được cố định để cùng một yêu cầu luôn nhận cùng một mã: quá dài (227), lệnh không
+tồn tại (204), sai cú pháp (203), sai trạng thái (206, 209, 210, 214, 218, 219), rồi mới tới lỗi
+nghiệp vụ của từng lệnh.
+
+
+=== SLIDE 5: Truyền dòng và xử lý ngắt kết nối ===
+
+LỜI NÓI
+Đây là vòng đời của một kết nối. TCP là luồng byte, không giữ ranh giới thông điệp: một lần recv có
+thể được nửa lệnh hoặc hai lệnh liền nhau. Vì vậy server đọc từng byte và chỉ xử lý khi gặp ký tự
+xuống dòng. Dòng quá 1023 ký tự bị bỏ tới hết dòng rồi trả lỗi 227, nên lệnh phía sau vẫn đọc đúng.
+Chiều gửi cũng có vòng lặp, vì send có thể chỉ gửi được một phần.
+Vòng lặp kết thúc khi client gửi QUIT, đóng kết nối hoặc có lỗi. Cả ba trường hợp đều vào một hàm là
+disconnect_client. Nếu đang chơi thì người thoát bị xử thua và đối thủ được cộng điểm. Các lời mời
+liên quan bị hủy và người kia được báo. Sau đó server đóng socket và trả chỗ cho client mới.
+
+LÝ DO
+- Dùng ký tự xuống dòng làm dấu phân cách: hợp với giao thức text, không cần trường độ dài.
+- Đọc từng byte: không bao giờ đọc lấn sang lệnh sau nên không cần bộ đệm riêng cho phần thừa. Đổi lại
+  là nhiều lời gọi hệ thống hơn, chấp nhận được vì lệnh chỉ dài vài chục byte.
+- Bỏ hết dòng quá dài thay vì cắt: nếu cắt, phần đuôi sẽ bị hiểu nhầm là một lệnh mới.
+- Một hàm dọn dẹp cho mọi kiểu thoát: không sót trường hợp nào, và việc thoát ngang để né thua không
+  có tác dụng.
+- Gửi thông báo trong lúc giữ khóa: nếu mở khóa trước rồi mới gửi, người nhận có thể vừa thoát và số
+  hiệu socket của họ được cấp cho client khác, làm thông báo tới nhầm người.
+
+CHI TIẾT
+- Phía client: dữ liệu nhận về được ghép vào bộ đệm cho tới ký tự xuống dòng rồi mới xử lý.
+- Nếu mạng rớt mà không có gói FIN hoặc RST (ví dụ rút dây mạng), server chưa phát hiện ngay vì chưa
+  có heartbeat. Đây là một hạn chế nêu ở slide 10.
+
+
+=== SLIDE 6: Tài khoản và phiên đăng nhập ===
+
+LỜI NÓI
+Khi đăng ký, server kiểm tra tên chỉ gồm chữ và số, tên và mật khẩu dài từ 1 tới 30 ký tự, tên chưa có
+ai dùng, rồi ghi thêm một dòng vào users.txt với 0 điểm.
+Khi đăng nhập, server so khớp với file, từ chối nếu tài khoản đang mở ở nơi khác, và trả về điểm cùng
+thứ hạng. Thứ hạng bằng 1 cộng số người có điểm cao hơn.
+Sơ đồ bên trái là bốn trạng thái của phiên. CONNECTED là chưa đăng nhập. FREE là sẵn sàng. INVITING là
+đang chờ trả lời lời mời. INGAME là đang chơi. Mỗi lệnh chỉ hợp lệ ở một trạng thái, riêng QUIT dùng
+được ở mọi lúc.
+
+LÝ DO
+- Máy trạng thái: thay cho nhiều biến cờ rời rạc, mỗi lệnh chỉ cần kiểm tra một giá trị, và có thể
+  kiểm thử đủ mọi tổ hợp lệnh với trạng thái.
+- Kiểm tra trùng tên và ghi file nằm trong cùng một lần giữ khóa: hai người đăng ký cùng tên cùng lúc
+  thì chỉ một người thành công.
+- Chỉ cho chữ và số trong tên: dấu cách sẽ làm hỏng cả cú pháp lệnh và định dạng file.
+
+
+=== SLIDE 7: Danh sách người chơi và thách đấu ===
+
+LỜI NÓI
+Lệnh LIST trả về những người đang FREE, không gồm chính mình và chênh không quá 10 bậc.
+Sơ đồ bên trái là một lần thách đấu thành công. An gửi CHALLENGE. Server tạo lời mời, trả mã lời mời
+cho An và đẩy thông báo 301 cho Bình. Bình gửi ACCEPT kèm mã đó, server báo cho cả hai rồi gửi 305 để
+bắt đầu ván.
+Ngoài chấp nhận, Bình có thể từ chối bằng DENY, còn An có thể rút lại bằng CANCEL. Mỗi trường hợp bên
+kia đều nhận được thông báo.
+Khi một người gửi lời mời hoặc vào ván, những lời mời đang chờ gửi tới họ tự động bị hủy.
+
+LÝ DO
+- Kiểm tra lại điều kiện khi nhận CHALLENGE: danh sách có thể đã cũ từ lúc LIST tới lúc thách đấu.
+- Mỗi người chỉ gửi một lời mời một lúc: tránh việc hai người cùng nhận lời và một người rơi vào hai
+  ván. Người nhận vẫn ở FREE nên có thể nhận nhiều lời mời và chọn một.
+- Dùng mã lời mời thay vì tên: một lời mời đã hủy rồi gửi lại sẽ có mã mới, nên ACCEPT đến muộn cho lời
+  mời cũ bị từ chối bằng lỗi 216.
+- Tạo ván trong cùng một lần giữ khóa: trạng thái hai người đổi sang INGAME cùng lúc.
+
+
+=== SLIDE 8: Ván đấu - nước đi, kết quả và log ===
+
+LỜI NÓI
+Khi nhận MOVE, server kiểm tra đúng lượt, tọa độ trong bàn và ô còn trống. Nếu hợp lệ, người đi nhận
+109, đối thủ nhận 307 kèm tọa độ. Sau đó server đếm từ ô vừa đánh theo bốn hướng, có từ năm quân liên
+tiếp trở lên là thắng. Đủ 100 nước mà chưa ai thắng thì hòa.
+Ván cờ còn có thể kết thúc theo hai cách khác: một người xin ngừng bằng SURRENDER và bị tính thua, hoặc
+một người mất kết nối. Mọi trường hợp đều đi vào hàm finish_match. Hàm này cập nhật điểm, ghi log vào
+matches.log, gửi thông báo 308 cho hai người, rồi đưa họ về FREE.
+Phía dưới là ví dụ thông báo 308. Dòng đầu có giờ bắt đầu, giờ kết thúc, số nước, người thắng và lý do.
+Tiếp theo là IP và điểm mới của từng người, rồi tới từng nước đi.
+
+LÝ DO
+- Chỉ đếm từ ô vừa đánh: đường thắng mới chắc chắn đi qua ô đó, nên không cần quét cả bàn.
+- Người mời cầm X và đi trước: quy tắc đơn giản, server không cần hỏi thêm. X có lợi thế đi trước.
+- Một hàm kết thúc ván duy nhất: điểm, log và thông báo luôn thống nhất dù ván kết thúc kiểu gì.
+- Ghi điểm ra file tạm rồi đổi tên: rename thay file trong một bước, nên nếu tiến trình server dừng
+  giữa chừng thì users.txt cũ vẫn nguyên.
+- Log gửi cho client giống hệt log trong file: chỉ phải tạo và kiểm thử một định dạng.
+- Người xin ngừng bị tính thua: đúng yêu cầu của đề, và tránh việc xin dừng để giữ điểm khi sắp thua.
+
+
+=== SLIDE 9: Kết quả kiểm thử ===
+
+LỜI NÓI
+Nhóm kiểm thử ở hai mức. Unit test nhìn vào bên trong từng hàm: 1011 phép kiểm tra cho server và 240
+cho client, tất cả đều đạt. Độ phủ dòng là khoảng 97 phần trăm với server và 100 phần trăm với client.
+Load test coi server là hộp đen và chạy bốn kịch bản, không có lỗi nào. Khi 150 client cùng kết nối,
+server phục vụ đúng 100 và báo đầy cho 50. Với 50 ván song song, 95 phần trăm nước đi được xác nhận
+trong 2,4 mili giây. Sau khi client ngắt đột ngột 2500 lần, server vẫn nhận đủ 100 kết nối mới.
+Điểm yếu là lệnh LIST: khi 100 client gọi liên tục, p95 lên tới gần 1,7 giây.
+
+CƠ CHẾ KIỂM THỬ
+1) Unit test server (tests/server_test)
+- File test include thẳng server.c và đổi tên hàm main, nên gọi được mọi hàm và xem được mọi biến mà
+  không phải sửa mã nguồn server.
+- Client giả là một cặp socket TCP thật trên loopback. Mỗi test bắt đầu từ trạng thái sạch.
+- Kiểm tra cả ba thứ: phản hồi gửi đi, trạng thái bên trong và nội dung users.txt, matches.log.
+- Có bảng kiểm tra từng lệnh ở cả bốn trạng thái, để không sót tổ hợp nào.
+- Hàm send được thay bằng bản có thể chèn sự kiện, để tái hiện chắc chắn lỗi hai thread chen nhau: một
+  client thoát và số hiệu socket của họ bị cấp cho người khác.
+2) Unit test client (tests/client_test)
+- Cũng include thẳng client.c. Dùng server giả, bàn phím giả là một pipe, và bắt nội dung in ra.
+- Giả lập lỗi của socket, select, recv, read, send để chạy vào các nhánh lỗi khó gặp.
+- Thông báo 308 được cắt làm hai ở mọi vị trí, để chắc chắn client ghép dòng đúng.
+3) Công cụ: chạy kèm AddressSanitizer và UndefinedBehaviorSanitizer để bắt lỗi bộ nhớ, không có báo cáo
+   lỗi nào. Độ phủ đo bằng gcov. Độ phủ nhánh: server 93,72%, client 98,84%.
+4) Load test (tests/load_test): mỗi client ảo là một thread có một kết nối riêng. Với list và game, các
+   client đăng nhập xong thì chờ nhau ở một barrier rồi mới cùng gửi. Mọi phản hồi đều được đối chiếu
+   với giao thức; sai mã, thiếu dòng hoặc quá 10 giây đều tính là lỗi.
+- capacity: 150 kết nối, vượt giới hạn 50.
+- list: 100 client, mỗi client gọi LIST 50 lần, tổng 5000 lần.
+- game: 50 cặp, mỗi cặp 2 ván, mỗi ván 100 nước, tổng 10 000 nước. Dùng ván hòa để điểm không đổi, nếu
+  không thì luật chênh 10 bậc sẽ chặn ván sau.
+- churn: 50 client, mỗi client kết nối rồi ngắt đột ngột 50 lần.
+5) Tài nguyên: bộ nhớ lớn nhất 4,9 MB, 101 thread, 105 file descriptor. Sau khi mọi client thoát còn 1
+   thread và 4 file descriptor, tức là không rò thread hay socket.
+
+GIẢI THÍCH SỐ LIỆU
+- p50 là mức một nửa số yêu cầu nhanh hơn, p95 là mức 95% số yêu cầu nhanh hơn.
+- LIST chậm vì với mỗi người chơi, server lại mở và đọc users.txt để tính hạng, trong khi giữ khóa chung.
+- Thời gian kết nối trong capacity có p95 khoảng 1 giây khi 150 client vào cùng lúc.
+- Số liệu lấy từ lần chạy ngày 27/12/2026 trên WSL2, client và server cùng một máy nên chưa có độ trễ
+  mạng. Chạy lại bằng lệnh tests/run_all_tests.sh, kết quả có thể khác đôi chút theo máy.
+
+
+=== SLIDE 10: Hạn chế và hướng phát triển ===
+
+LỜI NÓI
+Nhóm nhận thấy năm hạn chế, mỗi hạn chế có một hướng xử lý.
+Thứ nhất, mật khẩu và dữ liệu ở dạng bản rõ. Nhóm sẽ dùng TLS cho đường truyền và băm mật khẩu.
+Thứ hai, LIST chậm vì đọc file nhiều lần. Có thể giữ bảng điểm trong bộ nhớ hoặc dùng SQLite.
+Thứ ba, mất kết nối là thua ngay, và server chưa phát hiện được kết nối treo hay người chơi bỏ máy. Cần
+thêm heartbeat, giới hạn thời gian mỗi nước và cho phép kết nối lại.
+Thứ tư, server giới hạn ở 100 client với một khóa chung. Muốn lớn hơn cần epoll với thread pool và
+khóa riêng cho từng ván.
+Cuối cùng, client chạy dòng lệnh và chỉ kết nối tới máy cục bộ. Bước tiếp theo là cho nhập địa chỉ
+server và làm giao diện đồ họa.
+Phần trình bày của nhóm em đến đây là hết. Em cảm ơn thầy cô và các bạn đã lắng nghe, nhóm em sẵn sàng
+nhận câu hỏi.
+
+LÝ DO CHỌN THỨ TỰ ƯU TIÊN
+Bảo mật và LIST nên làm trước vì ảnh hưởng tới mọi người dùng và phạm vi sửa nhỏ. Đổi sang epoll là thay
+đổi lớn nhất, chỉ cần thiết khi số người chơi thực sự vượt 100.
