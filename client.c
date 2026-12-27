@@ -145,7 +145,7 @@ int main(void) {
                 printf("> ");
                 fflush(stdout);
             }
-            else if (send_all(client_socket, buffer, (size_t)length) == -1) {
+            else if (send_all(client_socket, buffer, length) == -1) {
                 perror("send");
                 close(client_socket);
                 return 1;
@@ -158,7 +158,10 @@ int main(void) {
                     last_col = col;
                 }
                 sscanf(buffer, "LOGIN %31s", pending_username);
-                waiting_response = 1;
+                // vì server đợi đến khi đọc được \n mới tính là hết request, nên chỉ bắt client đợi sau khi gửi xong lệnh có \n, còn những lệnh khác thì vẫn gửi bình thường.
+                if (strchr(buffer, '\n')) {
+                    waiting_response = 1;
+                }
             }
         }
     }
